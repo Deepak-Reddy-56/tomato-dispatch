@@ -2,11 +2,20 @@
 import Fastify from "fastify";
 import swagger from "@fastify/swagger";
 import swaggerUI from "@fastify/swagger-ui";
+import { registerAuth } from "./plugins/auth.js";
+import { registerErrorHandler } from "./plugins/errorHandler.js";
+
+
+
 
 export async function buildApp() {
+    
     const app = Fastify({
         logger: true
     });
+
+    registerErrorHandler(app);
+    await registerAuth(app);
 
     // OpenAPI configuration
     await app.register(swagger, {
@@ -20,7 +29,17 @@ export async function buildApp() {
                 { name: "Health", description: "Server health checks" },
                 { name: "Orders", description: "Order management" },
                 { name: "Riders", description: "Rider management" }
-            ]
+            ],
+
+            components: {
+                securitySchemes: {
+                bearerAuth: {
+                type: "http",
+                scheme: "bearer",
+                bearerFormat: "JWT",
+            },
+        },
+    },
         }
     });
 
@@ -48,6 +67,8 @@ export async function buildApp() {
             service: "tomato-dispatch"
         };
     });
+
+
 
     return app;
 }

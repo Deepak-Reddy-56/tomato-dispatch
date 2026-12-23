@@ -23,6 +23,7 @@
   },
   "homepage": "https://github.com/Deepak-Reddy-56/tomato-dispatch#readme",
   "dependencies": {
+    "@fastify/jwt": "^10.2.9",
     "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
     "dotenv": "^18.0.10",
