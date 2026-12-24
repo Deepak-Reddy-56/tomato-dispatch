@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "tsx --test tests/orderState.test.ts tests/orderSchema.test.ts tests/orderService.test.ts tests/orderRoutes.test.ts tests/paymentWebhook.test.ts tests/riderRoutes.test.ts tests/evalDisabled.test.ts tests/dispatchOutbox.test.ts tests/riderOffers.test.ts tests/orderTracking.test.ts",
+    "loadtest": "tsx scripts/load-test.mjs",
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
@@ -23,15 +24,19 @@
   },
   "homepage": "https://github.com/Deepak-Reddy-56/tomato-dispatch#readme",
   "dependencies": {
-    "@fastify/jwt": "^10.2.9",
+    "@fastify/jwt": "^10.2.10",
     "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.10",
+    "fastify-raw-body": "^6.0.3",
+    "pg": "^8.23.1",
+    "redis": "^6.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
   }

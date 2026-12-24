@@ -1,21 +1,36 @@
 
 import Fastify from "fastify";
+import fastifyRawBody from "fastify-raw-body";
 import swagger from "@fastify/swagger";
 import swaggerUI from "@fastify/swagger-ui";
 import { registerAuth } from "./plugins/auth.js";
 import { registerErrorHandler } from "./plugins/errorHandler.js";
+import { registerOrderRoutes } from "./modules/orders/orderRoutes.js";
+import { registerOrderTrackingRoutes } from "./modules/orders/orderTrackingRoutes.js";
+import { registerPaymentRoutes } from "./modules/payments/paymentRoutes.js";
+import { connectRedis } from "./config/redis.js";
+import { registerRiderRoutes } from "./modules/riders/riderRoutes.js";
+import { registerRiderOfferRoutes } from "./modules/riders/riderOfferRoutes.js";
+import { registerRestaurantRoutes } from "./modules/restaurants/restaurantRoutes.js";
+import { registerEvalRoutes } from "./modules/eval/evalRoutes.js";
 
 
 
 
-export async function buildApp() {
+export async function buildApp(options: { logger?: boolean } = {}) {
     
     const app = Fastify({
-        logger: true
+        logger: options.logger ?? true
     });
 
     registerErrorHandler(app);
     await registerAuth(app);
+    await connectRedis(app);
+    await app.register(fastifyRawBody, {
+        global: false,
+        encoding: false,
+        runFirst: true,
+    });
 
     // OpenAPI configuration
     await app.register(swagger, {
@@ -46,6 +61,14 @@ export async function buildApp() {
     await app.register(swaggerUI, {
         routePrefix: "/docs"
     });
+
+    await registerOrderRoutes(app);
+    await registerOrderTrackingRoutes(app);
+    await registerPaymentRoutes(app);
+    await registerRiderRoutes(app);
+    await registerRiderOfferRoutes(app);
+    await registerRestaurantRoutes(app);
+    await registerEvalRoutes(app);
 
     // Health check
     app.get("/health", {

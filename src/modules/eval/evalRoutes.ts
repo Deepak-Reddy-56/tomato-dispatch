@@ -1,0 +1,50 @@
+import type { FastifyInstance } from "fastify";
+import { env } from "../../config/env.js";
+import { createEvalActors } from "./evalService.js";
+import { evalActorsSchema } from "./evalSchema.js";
+
+export async function registerEvalRoutes(app: FastifyInstance): Promise<void> {
+  if (!env.ENABLE_EVAL_HOOKS) {
+    return;
+  }
+
+  app.log.warn("Evaluation actor-creation hook is enabled");
+
+  app.post(
+    "/api/eval/actors",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: [
+            "riders",
+            "restaurants",
+            "customers",
+            "near",
+            "rider_capacity",
+          ],
+          additionalProperties: false,
+          properties: {
+            riders: { type: "integer", minimum: 0, maximum: 1000 },
+            restaurants: { type: "integer", minimum: 0, maximum: 1000 },
+            customers: { type: "integer", minimum: 0, maximum: 1000 },
+            near: {
+              type: "object",
+              required: ["latitude", "longitude"],
+              additionalProperties: false,
+              properties: {
+                latitude: { type: "number", minimum: -90, maximum: 90 },
+                longitude: { type: "number", minimum: -180, maximum: 180 },
+              },
+            },
+            rider_capacity: { type: "integer", minimum: 1, maximum: 100 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const input = evalActorsSchema.parse(request.body);
+      return createEvalActors(app, input);
+    },
+  );
+}

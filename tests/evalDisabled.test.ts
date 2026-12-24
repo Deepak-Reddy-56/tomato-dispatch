@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { after, before, it } from "node:test";
+
+process.env.ENABLE_EVAL_HOOKS = "false";
+
+const { pool } = await import("../src/config/database.js");
+const { buildApp } = await import("../src/app.js");
+
+let app: Awaited<ReturnType<typeof buildApp>>;
+
+before(async () => {
+  app = await buildApp();
+});
+
+after(async () => {
+  if (app) {
+    await app.close();
+  }
+  await pool.end();
+});
+
+it("does not register the evaluation actor hook when disabled", async () => {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/eval/actors",
+    payload: {},
+  });
+
+  assert.equal(response.statusCode, 404);
+});
