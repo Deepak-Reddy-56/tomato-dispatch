@@ -1,0 +1,125 @@
+{
+  "result": "passed",
+  "mode": "creation",
+  "profile": "burst",
+  "orders": 50000,
+  "riders": 0,
+  "requested_orders_per_second": null,
+  "average_target_orders_per_second": 1.74,
+  "scheduled_arrival_seconds": null,
+  "simulated_delivery_ms": 100,
+  "elapsed_seconds": 21.39,
+  "producer_seconds": 21.39,
+  "producer_orders_per_second": 2337.09,
+  "target_arrival_rate_met": null,
+  "completed_orders_per_second": 2337.09,
+  "headroom_vs_average": 1346.17,
+  "arrival_schedule_lag_ms": {
+    "count": 0,
+    "p50": null,
+    "p95": null,
+    "p99": null,
+    "max": null,
+    "mean": null
+  },
+  "ready_to_accept_client_ms": {
+    "count": 0,
+    "p50": null,
+    "p95": null,
+    "p99": null,
+    "max": null,
+    "mean": null
+  },
+  "order_to_delivered_ms": {
+    "count": 0,
+    "p50": null,
+    "p95": null,
+    "p99": null,
+    "max": null,
+    "mean": null
+  },
+  "requests": {
+    "seed": {
+      "failures": 0,
+      "latency_ms": {
+        "count": 1,
+        "p50": 40.08,
+        "p95": 40.08,
+        "p99": 40.08,
+        "max": 40.08,
+        "mean": 40.08,
+        "sampled": 1
+      }
+    },
+    "menu": {
+      "failures": 0,
+      "latency_ms": {
+        "count": 10,
+        "p50": 25.21,
+        "p95": 28.57,
+        "p99": 28.57,
+        "max": 28.57,
+        "mean": 25.03,
+        "sampled": 10
+      }
+    },
+    "create_order": {
+      "failures": 0,
+      "latency_ms": {
+        "count": 50000,
+        "p50": 8.47,
+        "p95": 16.92,
+        "p99": 26.19,
+        "max": 91.54,
+        "mean": 9.5,
+        "sampled": 20000
+      }
+    }
+  },
+  "audit": {
+    "orders": 50000,
+    "paid": 0,
+    "delivered": 0,
+    "assigned": 0,
+    "accepted_offers": 0,
+    "duplicate_assignments": 0,
+    "rider_mismatches": 0,
+    "peak_rider_load": null,
+    "capacity_violations": null,
+    "dispatch_db_ms": null
+  },
+  "api_process": {
+    "api_cpu_seconds": 21.181303,
+    "api_mean_cpu_percent_of_one_core": 97.79684178845743,
+    "api_peak_rss_mib": 265.57421875,
+    "api_peak_heap_mib": 139.21843719482422,
+    "api_event_loop_p95_ms": 20.791295,
+    "pg_pool_peak_waiting": 15,
+    "pg_pool_peak_connections": 10,
+    "worker_cycles": 22,
+    "worker_offers_created": 0,
+    "worker_mean_cycle_ms": 11.234100818182133,
+    "worker_errors": 0
+  },
+  "datastores": {
+    "postgres_delta": {
+      "xact_commit": 49054,
+      "xact_rollback": 0,
+      "blks_read": 20,
+      "blks_hit": 2218103,
+      "tup_inserted": 98099,
+      "tup_updated": 0,
+      "deadlocks": 0,
+      "temp_bytes": 0,
+      "database_bytes": 27598848
+    },
+    "redis_delta": {
+      "total_commands_processed": 43,
+      "keyspace_hits": 0,
+      "keyspace_misses": 21,
+      "expired_keys": 16,
+      "evicted_keys": 0
+    },
+    "redis_used_memory_bytes_after": 1478920
+  }
+}

@@ -115,3 +115,54 @@ Using the same isolated services:
 | Full lifecycle, 100 arrivals/s, 100 riders, 250 ms polling | 3,000 / 3,000 | 30.70 s | 97.72 | 678.33 ms ready-to-accept (DB) |
 
 The 50,000 creation burst had no request failures; creation HTTP P99 was 26.19 ms (sampled from 20,000 requests), API peak RSS was 265.57 MiB, and peak sampled pool waiting was 15. The 3,000 lifecycle run met the requested arrival rate and had no duplicate assignments, capacity violations or worker errors. It retained the 100 ms synthetic delivery hold and recorded peak combined rider load of 2.
+
+### Full 50,000-order accelerated lifecycle run
+
+```powershell
+$env:ENABLE_EVAL_HOOKS = "true"
+$env:BENCH_MODE = "dispatch"
+$env:BENCH_ORDERS = "50000"
+$env:BENCH_RATE = "100"
+$env:BENCH_RIDERS = "100"
+$env:DISPATCH_POLL_MS = "250"
+$env:BENCH_DRAIN_SECONDS = "180"
+$env:BENCH_REPORT = "benchmark-results/dispatch-50000-rate100.json"
+npm run benchmark
+```
+
+**Observed result: passed.** The 100 orders/sec profile scheduled 50,000 arrivals over 500 seconds and completed all deliveries in 500.80 seconds (8m 20.8s). The load generator used 25 concurrent producer pipelines, 100 riders of capacity two, separate five-second rider location pings and 100 ms synthetic delivery holds. These are same-host, accelerated functional workload measurements, not real travel times.
+
+| Metric | Observed |
+| --- | ---: |
+| Orders created / paid / assigned / delivered | 50,000 each |
+| Accepted offers | 50,000 |
+| Delivered/s | 99.84 |
+| Headroom vs 1.736 orders/s average | 57.51x |
+| Arrival-schedule lag P95 | 0.19 ms |
+| DB READY → first offer P95 / P99 | 305.98 / 334.68 ms |
+| DB READY → accept P95 / P99 | 645.98 / 692.14 ms |
+| Client create-to-delivered P95 / P99 | 763.88 / 815.27 ms |
+| Create order HTTP P95 / P99 (sampled) | 5.26 / 14.38 ms |
+| Duplicate assignments / rider mismatches / capacity violations | 0 / 0 / 0 |
+| Peak combined pending/active rider load | 2 |
+| Location pings | 10,013 |
+| HTTP failures / dispatch worker errors / PG deadlocks | 0 / 0 / 0 |
+| API peak sampled RSS | 311.39 MiB |
+| API peak sampled heap | 196.58 MiB |
+| API average CPU (% of one core) | 42.32% |
+| API event loop P95 | 20.68 ms |
+| PG peak sampled pool waiting | 26 |
+| Redis commands processed | 538,749 |
+| Redis evicted keys | 0 |
+
+All fixture records were removed after the audit. CI, all 37 tests, build/typecheck and the original 300-order simulator also passed with the tuned poll interval. The 300-order local simulator finished in 4.27s with a client dispatch P95 of 2.291s.
+
+Raw JSON reports (no actor credentials or personal data):
+
+- [600 orders, 1000 ms polling](benchmarks/poll-1000ms-600.json)
+- [600 orders, 250 ms polling](benchmarks/poll-250ms-600.json)
+- [3,000 complete lifecycle orders](benchmarks/dispatch-3000.json)
+- [50,000 creation-only orders](benchmarks/creation-50000.json)
+- [50,000 complete lifecycle orders](benchmarks/dispatch-50000.json)
+
+The full-volume test exercises payment verification, order state transitions, dispatch, capacity and location ingestion. It is compressed into 8m 20.8s, not an eight-hour soak test; tracking fanout, external model/routing calls, production-scale travel times and production network latency were not benchmarked. Redis counters show actual usage, but the test does not isolate Redis caching's impact versus an alternative design.
