@@ -54,3 +54,19 @@ jobs:
           BENCH_RATE: "20"
           BENCH_RIDERS: "20"
           BENCH_DRAIN_SECONDS: "30"
+      - name: Production evaluation profile smoke
+        env:
+          NODE_ENV: production
+          DEPLOYMENT_PROFILE: evaluation
+          JWT_SECRET: ci-only-evaluation-fixture-not-for-deployment
+          EVAL_BASE_URL: http://127.0.0.1:3000
+          PORT: "3000"
+        run: |
+          node dist/server.js > /tmp/tomato-smoke-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:3000/ready; then break; fi
+            sleep 1
+          done
+          npm run smoke:eval || { cat /tmp/tomato-smoke-server.log; exit 1; }

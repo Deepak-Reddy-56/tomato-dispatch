@@ -127,7 +127,7 @@ GitHub Actions runs compile, fresh migrations, tests, the 300-order scenario and
 
 ## Deployment
 
-Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, private JWT secret, and webhook secret. Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. Live deployment requires hosting credentials and a separate environment; this repository does not provision them.
+Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, private JWT secret, and webhook secret. Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. For a zero-cost, isolated deployment on Render, use the included [Blueprint and deployment guide](docs/deployment.md). Run `npm run smoke:eval` against the resulting URL before submission. Hosting credentials are required to provision actual services; free-tier cold starts and database expiry apply.
 
 ## Scope and trade-offs
 

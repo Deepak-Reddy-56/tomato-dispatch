@@ -1,0 +1,52 @@
+# Isolated evaluation deployment only. Never point it at customer/production data.
+services:
+  - type: web
+    name: tomato-dispatch-eval
+    runtime: docker
+    repo: https://github.com/Deepak-Reddy-56/tomato-dispatch
+    branch: main
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    # Free services cannot run a separate pre-deploy job. The advisory-lock
+    # migration runner is safe to run on every restart.
+    dockerCommand: sh -c 'npm run migrate && exec node dist/server.js'
+    healthCheckPath: /ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEPLOYMENT_PROFILE
+        value: evaluation
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      # Intentionally public evaluator signing secret, not a live payment key.
+      - key: WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tomato-dispatch-eval-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: tomato-dispatch-eval-redis
+          type: keyvalue
+          property: connectionString
+      - key: DISPATCH_POLL_MS
+        value: "250"
+  - type: keyvalue
+    name: tomato-dispatch-eval-redis
+    plan: free
+    region: singapore
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+    persistenceMode: "off"
+databases:
+  - name: tomato-dispatch-eval-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: "16"
+    databaseName: tomato
+    user: tomato
+    ipAllowList: []
