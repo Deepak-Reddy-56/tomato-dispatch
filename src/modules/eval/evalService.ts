@@ -46,7 +46,7 @@ export async function createEvalActors(
     () => randomUUID(),
   );
 
-  return withTransaction(async (client) => {
+  const actors = await withTransaction(async (client) => {
     await insertActors(client, riderIds, "rider");
     await insertActors(client, restaurantIds, "restaurant");
     await insertActors(client, customerIds, "customer");
@@ -58,6 +58,12 @@ export async function createEvalActors(
          FROM UNNEST($1::uuid[]) AS restaurant_ids(restaurant_id)`,
         [restaurantIds, input.near.latitude, input.near.longitude],
       );
+      await client.query(
+        `INSERT INTO menu_items (id, restaurant_id, name, price_cents)
+         SELECT gen_random_uuid(), restaurant_id, 'Evaluation meal', 500
+         FROM UNNEST($1::uuid[]) AS restaurant_ids(restaurant_id)`,
+        [restaurantIds],
+      );
     }
 
     if (riderIds.length > 0) {
@@ -66,14 +72,6 @@ export async function createEvalActors(
          SELECT actor_id, $2
          FROM UNNEST($1::uuid[]) AS rider_ids(actor_id)`,
         [riderIds, input.rider_capacity],
-      );
-
-      await updateRiderLocations(
-        riderIds.map((riderId) => ({
-          riderId,
-          latitude: input.near.latitude,
-          longitude: input.near.longitude,
-        })),
       );
     }
 
@@ -93,4 +91,6 @@ export async function createEvalActors(
       })),
     };
   });
+  await updateRiderLocations(riderIds.map(riderId => ({ riderId, ...input.near })));
+  return actors;
 }

@@ -32,6 +32,23 @@ export async function registerRiderOfferRoutes(
       schema: {
         tags: ["Riders"],
         security: [{ bearerAuth: [] }],
+        response: {
+          200: {
+            type: "object", required: ["offers"],
+            properties: {
+              offers: { type: "array", items: {
+                type: "object", required: ["offer_id", "order_id"],
+                properties: {
+                  offer_id: { type: "string", format: "uuid" },
+                  order_id: { type: "string", format: "uuid" },
+                  restaurant_id: { type: "string", format: "uuid" },
+                  total_cents: { type: "integer" },
+                  expires_at: { type: "string", format: "date-time" },
+                },
+              } },
+            },
+          },
+        },
         params: {
           type: "object",
           required: ["id"],
@@ -41,7 +58,10 @@ export async function registerRiderOfferRoutes(
     },
     async (request) => {
       const { id } = assertOwnRiderPath(request);
-      return listRiderOffers(id);
+      return { offers: (await listRiderOffers(id)).map(({ id, ...offer }) => ({
+        offer_id: id,
+        ...offer,
+      })) };
     },
   );
 

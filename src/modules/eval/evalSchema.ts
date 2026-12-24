@@ -5,9 +5,9 @@ export const evalActorsSchema = z.object({
   restaurants: z.number().int().min(0).max(1000),
   customers: z.number().int().min(0).max(1000),
   near: z.object({
-    latitude: z.number().min(-90).max(90),
-    longitude: z.number().min(-180).max(180),
-  }),
+    lat: z.number().min(-85.05112878).max(85.05112878),
+    lng: z.number().min(-180).max(180),
+  }).strict().transform(({ lat, lng }) => ({ latitude: lat, longitude: lng })),
   rider_capacity: z.number().int().min(1).max(100),
 });
 

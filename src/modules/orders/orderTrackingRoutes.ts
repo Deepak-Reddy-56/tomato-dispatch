@@ -1,158 +1,107 @@
 import type { FastifyInstance } from "fastify";
-import type { FastifyReply } from "fastify";
-import { redisClient } from "../../config/redis.js";
-import { getTrackingSnapshot, trackingChannel } from "./orderTrackingService.js";
+import { getTrackingSnapshot } from "./orderTrackingService.js";
+import { createTrackingHub, riderLocationChannel, trackingChannel } from "./trackingHub.js";
 import { z } from "zod";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 
-function sendTrackingEvent(
-  reply: FastifyReply,
-  snapshot: Awaited<ReturnType<typeof getTrackingSnapshot>>,
-): void {
-  reply.raw.write(`event: tracking\ndata: ${JSON.stringify(snapshot)}\n\n`);
-}
-
-export async function registerOrderTrackingRoutes(
-  app: FastifyInstance,
-): Promise<void> {
-  app.get(
-    "/api/orders/:id/tracking",
-    {
-      preHandler: app.requireRole("customer", "admin"),
-      schema: {
-        tags: ["Orders"],
-        security: [{ bearerAuth: [] }],
-        params: {
-          type: "object",
-          required: ["id"],
-          properties: { id: { type: "string", format: "uuid" } },
-        },
+export async function registerOrderTrackingRoutes(app: FastifyInstance): Promise<void> {
+  const hub = await createTrackingHub(app);
+  const options = {
+    preHandler: app.requireRole("customer", "admin"),
+    schema: {
+      tags: ["Orders"],
+      security: [{ bearerAuth: [] }],
+      params: {
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "string", format: "uuid" } },
       },
     },
-    async (request) => {
-      const { id } = paramsSchema.parse(request.params);
-      return getTrackingSnapshot(id, request.user, request.log);
-    },
-  );
+  };
 
-  app.get(
-    "/api/orders/:id/tracking/events",
-    {
-      preHandler: app.requireRole("customer", "admin"),
-      schema: {
-        tags: ["Orders"],
-        security: [{ bearerAuth: [] }],
-        params: {
-          type: "object",
-          required: ["id"],
-          properties: { id: { type: "string", format: "uuid" } },
-        },
-      },
-    },
-    async (request, reply) => {
+  app.get("/api/orders/:id/tracking", options, async request => {
+    const { id } = paramsSchema.parse(request.params);
+    return getTrackingSnapshot(id, request.user, request.log);
+  });
+
+  for (const path of ["/api/orders/:id/track", "/api/orders/:id/tracking/events"]) {
+    app.get(path, options, async (request, reply) => {
       const { id } = paramsSchema.parse(request.params);
+      // Authenticate ownership before switching to the raw SSE response.
       await getTrackingSnapshot(id, request.user, request.log);
-
-      const subscriber = redisClient.duplicate();
-      await subscriber.connect();
-
-      let closed = false;
-      let initialized = false;
-      let refreshQueued = false;
-      let refreshQueue = Promise.resolve();
-      let heartbeat: NodeJS.Timeout | undefined;
-      let resolveClosed: (() => void) | undefined;
-
-      const cleanup = () => {
-        if (closed) {
-          return;
-        }
-        closed = true;
-        if (heartbeat) {
-          clearInterval(heartbeat);
-        }
-        void subscriber
-          .unsubscribe(trackingChannel(id))
-          .then(() => subscriber.quit())
-          .catch((error: unknown) => {
-            request.log.error({ err: error }, "Failed to close tracking subscriber");
-          });
-        resolveClosed?.();
-      };
-
-      subscriber.on("error", (error) => {
-        request.log.error({ err: error }, "Tracking Redis subscriber error");
-        if (!reply.raw.writableEnded) {
-          reply.raw.end();
-        }
-        cleanup();
-      });
-
-      const refresh = () => {
-        if (closed) {
-          return;
-        }
-        if (!initialized) {
-          refreshQueued = true;
-          return;
-        }
-        refreshQueue = refreshQueue
-          .then(async () => {
-            if (!closed) {
-              sendTrackingEvent(
-                reply,
-                await getTrackingSnapshot(id, request.user, request.log),
-              );
-            }
-          })
-          .catch((error: unknown) => {
-            request.log.error({ err: error }, "Failed to refresh order tracking");
-            if (!reply.raw.writableEnded) {
-              reply.raw.end();
-            }
-            cleanup();
-          });
-      };
-
-      await subscriber.subscribe(trackingChannel(id), refresh);
       reply.hijack();
-      reply.raw.writeHead(200, {
+      const stream = reply.raw;
+      stream.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       });
-      reply.raw.on("close", cleanup);
-      heartbeat = setInterval(() => {
-        if (!closed) {
-          reply.raw.write(": keepalive\n\n");
-        }
-      }, 15_000);
+      stream.flushHeaders();
 
-      try {
-        sendTrackingEvent(
-          reply,
-          await getTrackingSnapshot(id, request.user, request.log),
-        );
-        initialized = true;
-        if (refreshQueued) {
-          refresh();
-        }
-      } catch (error) {
-        request.log.error({ err: error }, "Failed to start order tracking stream");
-        if (!reply.raw.writableEnded) {
-          reply.raw.end();
-        }
-        cleanup();
+      let closed = false;
+      let updating = false;
+      let dirty = false;
+      let riderId: string | null = null;
+      let unlistenRider: (() => void) | undefined;
+      let timer: NodeJS.Timeout | undefined;
+      let unlistenOrder: (() => void) | undefined;
+      let unregisterClose: (() => void) | undefined;
+
+      function close() {
+        if (closed) return;
+        closed = true;
+        clearInterval(timer);
+        unlistenRider?.();
+        unlistenOrder?.();
+        unregisterClose?.();
+        if (!stream.writableEnded) stream.end();
       }
 
-      await new Promise<void>((resolve) => {
-        resolveClosed = resolve;
-        if (closed) {
-          resolve();
+      function send(snapshot: Awaited<ReturnType<typeof getTrackingSnapshot>>) {
+        if (closed) return;
+        if (riderId !== snapshot.assigned_rider_id) {
+          unlistenRider?.();
+          riderId = snapshot.assigned_rider_id;
+          unlistenRider = riderId ? hub.listen(riderLocationChannel(riderId), refresh) : undefined;
         }
-      });
-    },
-  );
+        // Disconnect slow consumers rather than growing an unbounded buffer.
+        if (!stream.write(`event: tracking\ndata: ${JSON.stringify(snapshot)}\n\n`)) {
+          close();
+        } else if (snapshot.status === "DELIVERED" || snapshot.status === "CANCELLED") {
+          close();
+        }
+      }
+
+      async function drain() {
+        if (updating || closed) return;
+        updating = true;
+        try {
+          while (dirty && !closed) {
+            dirty = false;
+            send(await getTrackingSnapshot(id, request.user, request.log));
+          }
+        } catch (error) {
+          request.log.error({ err: error }, "Tracking refresh failed");
+          close();
+        } finally {
+          updating = false;
+        }
+      }
+      function refresh() {
+        dirty = true;
+        void drain();
+      }
+
+      stream.on("close", close);
+      unlistenOrder = hub.listen(trackingChannel(id), refresh);
+      unregisterClose = hub.registerClose(close);
+      // Refresh during quiet periods as well, to detect stale locations and
+      // recover from missed Pub/Sub invalidations or a router outage.
+      timer = setInterval(refresh, 15_000);
+      // Close the race between the first read and subscription.
+      refresh();
+    });
+  }
 }

@@ -1,7 +1,8 @@
 import { redisClient } from "../../config/redis.js";
-import { publishRiderTrackingUpdates } from "../orders/orderTrackingService.js";
+import { riderLocationChannel } from "../orders/trackingHub.js";
 
 const RIDER_LOCATIONS_KEY = "riders:locations";
+const RIDER_LAST_SEEN_KEY = "riders:last-seen";
 const RIDER_ONLINE_PREFIX = "riders:online:";
 export const RIDER_ONLINE_TTL_SECONDS = 60;
 
@@ -28,19 +29,18 @@ export async function updateRiderLocations(
     })),
   );
 
+  const now = Date.now();
+  transaction.zAdd(RIDER_LAST_SEEN_KEY, locations.map(({ riderId }) => ({ score: now, value: riderId })));
   for (const { riderId } of locations) {
     transaction.set(
       `${RIDER_ONLINE_PREFIX}${riderId}`,
       "1",
       { EX: RIDER_ONLINE_TTL_SECONDS },
     );
+    transaction.publish(riderLocationChannel(riderId), "location");
   }
 
   await transaction.exec();
-
-  await Promise.all(
-    locations.map(({ riderId }) => publishRiderTrackingUpdates(riderId)),
-  );
 }
 
 export async function isRiderOnline(riderId: string): Promise<boolean> {
@@ -54,6 +54,24 @@ export async function removeRiderLocations(riderIds: string[]): Promise<void> {
 
   const transaction = redisClient.multi();
   transaction.zRem(RIDER_LOCATIONS_KEY, riderIds);
+  transaction.zRem(RIDER_LAST_SEEN_KEY, riderIds);
   transaction.del(riderIds.map((riderId) => `${RIDER_ONLINE_PREFIX}${riderId}`));
   await transaction.exec();
+}
+
+// TTL is authoritative. The atomic sweep cannot remove a rider that has
+// pinged concurrently, and old GEO members cannot grow without bound.
+export async function pruneStaleRiderLocations(): Promise<void> {
+  await redisClient.eval(`
+    local stale = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 250)
+    for _, id in ipairs(stale) do
+      if redis.call('EXISTS', ARGV[2] .. id) == 0 then
+        redis.call('ZREM', KEYS[1], id)
+        redis.call('ZREM', KEYS[2], id)
+        redis.call('PUBLISH', 'riders:' .. id .. ':location', 'offline')
+      end
+    end
+    return #stale
+  `, { keys: [RIDER_LAST_SEEN_KEY, RIDER_LOCATIONS_KEY],
+    arguments: [String(Date.now() - RIDER_ONLINE_TTL_SECONDS * 1000), RIDER_ONLINE_PREFIX] });
 }

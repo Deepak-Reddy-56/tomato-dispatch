@@ -1,9 +1,11 @@
 import fastifyJwt from "@fastify/jwt";
+import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { env } from "../config/env.js";
 import { Errors } from "../utils/errors.js";
 
-export type UserRole = "customer" | "restaurant" | "rider" | "admin";
+const authUserSchema = z.object({ sub: z.string().uuid(), role: z.enum(["customer", "restaurant", "rider", "admin"]) });
+export type UserRole = z.infer<typeof authUserSchema>["role"];
 
 export interface AuthUser {
   sub: string; // Actor ID (user/rider/restaurant UUID)
@@ -34,14 +36,15 @@ export async function registerAuth(app: FastifyInstance) {
   app.decorate("authenticate", async (request: FastifyRequest) => {
     try {
       await request.jwtVerify();
+      authUserSchema.parse(request.user);
     } catch {
       throw Errors.unauthorized("Invalid or missing Bearer token");
     }
   });
 
   app.decorate("requireRole", (...roles: UserRole[]) => {
-    return async (request: FastifyRequest) => {
-      await app.authenticate(request, {} as FastifyReply);
+    return async (request: FastifyRequest, reply: FastifyReply) => {
+      await app.authenticate(request, reply);
       if (!roles.includes(request.user.role)) {
         throw Errors.forbidden(`Requires one of roles: ${roles.join(", ")}`);
       }

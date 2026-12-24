@@ -1,3 +1,4 @@
+import { limitRequests } from "../../plugins/rateLimit.js";
 import type { FastifyInstance } from "fastify";
 import { env } from "../../config/env.js";
 import { createEvalActors } from "./evalService.js";
@@ -13,6 +14,7 @@ export async function registerEvalRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     "/api/eval/actors",
     {
+      preHandler: limitRequests("eval", 10),
       schema: {
         body: {
           type: "object",
@@ -30,11 +32,11 @@ export async function registerEvalRoutes(app: FastifyInstance): Promise<void> {
             customers: { type: "integer", minimum: 0, maximum: 1000 },
             near: {
               type: "object",
-              required: ["latitude", "longitude"],
+              required: ["lat", "lng"],
               additionalProperties: false,
               properties: {
-                latitude: { type: "number", minimum: -90, maximum: 90 },
-                longitude: { type: "number", minimum: -180, maximum: 180 },
+                lat: { type: "number", minimum: -85.05112878, maximum: 85.05112878 },
+                lng: { type: "number", minimum: -180, maximum: 180 },
               },
             },
             rider_capacity: { type: "integer", minimum: 1, maximum: 100 },

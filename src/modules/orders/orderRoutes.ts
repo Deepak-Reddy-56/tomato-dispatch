@@ -123,6 +123,7 @@ export async function registerOrderRoutes(app: FastifyInstance) {
                 enum: ["PENDING", "SUCCEEDED", "FAILED"],
               },
               created_at: { type: "string", format: "date-time" },
+              assigned_rider_id: { type: ["string", "null"], format: "uuid" },
               items: {
                 type: "array",
                 items: {
@@ -154,6 +155,7 @@ export async function registerOrderRoutes(app: FastifyInstance) {
         total: order.total_cents,
         payment_status: order.payment_status,
         created_at: order.created_at,
+        assigned_rider_id: order.assigned_rider_id,
         items: order.items,
       };
     },

@@ -27,6 +27,7 @@ after(async () => {
     await app.close();
   }
   if (createdActorIds.length > 0) {
+    await pool.query("DELETE FROM menu_items WHERE restaurant_id = ANY($1::uuid[])", [createdActorIds]);
     await pool.query("DELETE FROM actors WHERE id = ANY($1::uuid[])", [
       createdActorIds,
     ]);
@@ -43,7 +44,7 @@ describe("POST /api/eval/actors", () => {
         riders: 2,
         restaurants: 1,
         customers: 1,
-        near: { latitude: 40.7128, longitude: -74.006 },
+        near: { lat: 40.7128, lng: -74.006 },
         rider_capacity: 3,
       },
     });
@@ -91,7 +92,7 @@ describe("POST /api/eval/actors", () => {
         riders: -1,
         restaurants: 0,
         customers: 0,
-        near: { latitude: 91, longitude: 0 },
+        near: { lat: 91, lng: 0 },
         rider_capacity: 2,
       },
     });
@@ -148,7 +149,7 @@ async function createRiderForLocationTest(): Promise<{
       riders: 1,
       restaurants: 0,
       customers: 0,
-      near: { latitude: 40.7128, longitude: -74.006 },
+      near: { lat: 40.7128, lng: -74.006 },
       rider_capacity: 2,
     },
   });
