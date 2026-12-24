@@ -47,3 +47,10 @@ jobs:
         env:
           SIM_ORDERS: "300"
           SIM_RIDERS: "100"
+      - name: Paced benchmark smoke
+        run: npm run benchmark
+        env:
+          BENCH_ORDERS: "100"
+          BENCH_RATE: "20"
+          BENCH_RIDERS: "20"
+          BENCH_DRAIN_SECONDS: "30"

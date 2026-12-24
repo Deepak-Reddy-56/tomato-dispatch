@@ -121,8 +121,11 @@ async function reserveNearestRider(
       const load = await riderLoad(client, id);
       if (load.active + load.reserved >= rider.capacity) continue;
       const result = await client.query<OfferResult>(
-        `INSERT INTO dispatch_offers (order_id, rider_id, expires_at)
-         VALUES ($1, $2, clock_timestamp() + ($3 * interval '1 second'))
+        // Record wall time after acquiring the rider lock. The transaction
+        // start time (now()) can precede a previous reservation's release.
+        `WITH offered AS (SELECT clock_timestamp() AS at)
+         INSERT INTO dispatch_offers (order_id, rider_id, created_at, expires_at)
+         SELECT $1, $2, at, at + ($3 * interval '1 second') FROM offered
          RETURNING id, order_id, rider_id, expires_at`,
         [orderId, id, OFFER_TTL_SECONDS],
       );
