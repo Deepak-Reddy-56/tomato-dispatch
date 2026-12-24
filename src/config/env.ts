@@ -23,6 +23,7 @@ const envSchema = z.object({
     .optional(),
   SUPPORT_API_KEY: z.string().min(1).optional(),
   SUPPORT_MODEL: z.string().min(1).default("gpt-5-mini"),
+  DISPATCH_POLL_MS: z.coerce.number().int().min(100).max(5000).default(250),
   ROUTING_PROFILE: z.string().regex(/^[a-z0-9_-]+$/).default("driving"),
 });
 

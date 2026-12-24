@@ -72,6 +72,12 @@ it("reserves capacity under overlapping dispatch, rejects late accepts and relea
   assert.equal(first.length, 1);
   assert.equal(second.length, 1);
   assert.notEqual(first[0].order_id, second[0].order_id);
+  const timing = await pool.query<{ ttl: number }>(
+    "SELECT extract(epoch FROM (expires_at-created_at))::float8 AS ttl FROM dispatch_offers WHERE id=ANY($1::uuid[])",
+    [[first[0].offer_id, second[0].offer_id]],
+  );
+  assert.deepEqual(timing.rows.map(row => row.ttl), [30, 30]);
+
   const [a, b] = await actors.riders;
   const accepted = await Promise.all([accept(a, first[0]), accept(a, first[0])]);
   assert.deepEqual(accepted.map(result => result.statusCode), [200, 200]);

@@ -121,7 +121,9 @@ npm run simulate
 
 Defaults to 200 orders and 100 moving riders; creates actual HTTP orders, signs mock payments, advances statuses, polls/accepts offers, and completes deliveries to release capacity. Checks pending capacity, duplicate acceptance, delivery count and persistent accepted-offer uniqueness, reports p95 dispatch time and cleans up data. This is a synthetic workload, not real-city latency evidence. The existing `npm run loadtest` measures order creation only.
 
-GitHub Actions runs compile, fresh migrations, tests and the 300-order scenario. The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
+For sustained load and the 50,000-order problem statement, see [benchmark profiles and measurement methodology](docs/benchmark.md). The benchmark drives the real HTTP API from a separate process, supports rate-controlled arrival and closed-loop creation modes, audits persisted capacity overlap and reports API, PostgreSQL and Redis metrics.
+
+GitHub Actions runs compile, fresh migrations, tests, the 300-order scenario and a short paced benchmark. The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
 
 ## Deployment
 

@@ -6,3 +6,5 @@ dist/
 coverage/
 *.log
 .DS_Store
+# Locally generated benchmark reports (opt-in BENCH_REPORT).
+benchmark-results/
