@@ -6,20 +6,17 @@ import { publishOrderTrackingUpdate } from "../orders/orderTrackingService.js";
 
 const RIDER_LOCATIONS_KEY = "riders:locations";
 const OFFER_TTL_SECONDS = 30;
-const RETRY_DELAY_SECONDS = 15;
-const RADIUS_STEPS_KM = [2, 5, 10, 20];
+const RETRY_DELAY_SECONDS = 2;
+const REOFFER_COOLDOWN_SECONDS = 60;
+const RADIUS_STEPS_KM = [2, 5, 10, 20] as const;
+const BATCH_SIZE = 50;
+const WORKER_CONCURRENCY = 4;
 
 type DispatchOrder = {
-  order_id: string;
-  restaurant_id: string;
   latitude: number | null;
   longitude: number | null;
   search_radius_km: string;
-};
-
-type NearbyRider = {
-  riderId: string;
-  distanceKm: number;
+  due: boolean;
 };
 
 type OfferResult = {
@@ -30,188 +27,185 @@ type OfferResult = {
 };
 
 function nextRadius(currentRadius: number): number {
-  const next = RADIUS_STEPS_KM.find((radius) => radius > currentRadius);
-  return next ?? RADIUS_STEPS_KM[RADIUS_STEPS_KM.length - 1];
+  return RADIUS_STEPS_KM.find((radius) => radius > currentRadius) ?? 20;
 }
 
+// Every dispatch mutation first locks its order. Only then may it lock a rider,
+// offer or outbox row. This serializes expiration, acceptance and cancellation
+// for one order; a rider row serializes capacity reservations across orders.
+async function lockOrder(client: PoolClient, orderId: string, skipLocked = false) {
+  const result = await client.query<{ status: string; assigned_rider_id: string | null }>(
+    `SELECT status, assigned_rider_id FROM orders WHERE id = $1
+     FOR UPDATE ${skipLocked ? "SKIP LOCKED" : ""}`,
+    [orderId],
+  );
+  return result.rows[0];
+}
+
+async function lockRider(client: PoolClient, riderId: string, skipLocked = false) {
+  const result = await client.query<{ capacity: number }>(
+    `SELECT capacity FROM riders WHERE actor_id = $1
+     FOR UPDATE ${skipLocked ? "SKIP LOCKED" : ""}`,
+    [riderId],
+  );
+  return result.rows[0];
+}
+
+async function riderLoad(client: PoolClient, riderId: string) {
+  const result = await client.query<{ active: number; reserved: number }>(
+    `SELECT
+       (SELECT count(*)::int FROM orders WHERE assigned_rider_id = $1
+         AND status IN ('READY', 'PICKED_UP')) AS active,
+       (SELECT count(*)::int FROM dispatch_offers WHERE rider_id = $1
+         AND status = 'PENDING' AND expires_at > clock_timestamp()) AS reserved`,
+    [riderId],
+  );
+  return result.rows[0];
+}
+
+// A cheap prefilter avoids taking locks on obviously full riders. Availability
+// is only authoritative after locking the chosen rider and counting again.
 async function findEligibleRiders(
   client: PoolClient,
   orderId: string,
-  nearbyRiders: NearbyRider[],
+  riderIds: string[],
 ): Promise<Set<string>> {
-  const onlineRiderIds = (
-    await Promise.all(
-      nearbyRiders.map(async ({ riderId }) =>
-        (await redisClient.exists(`riders:online:${riderId}`)) === 1
-          ? riderId
-          : null,
-      ),
-    )
-  ).filter((riderId): riderId is string => riderId !== null);
-
-  if (onlineRiderIds.length === 0) {
-    return new Set();
-  }
+  if (!riderIds.length) return new Set();
+  const online = await redisClient.mGet(riderIds.map((id) => `riders:online:${id}`));
+  const onlineIds = riderIds.filter((_, index) => online[index] !== null);
+  if (!onlineIds.length) return new Set();
 
   const result = await client.query<{ rider_id: string }>(
-    `SELECT riders.actor_id AS rider_id
-     FROM riders
-     JOIN actors ON actors.id = riders.actor_id AND actors.role = 'rider'
-     LEFT JOIN orders AS active_orders
-       ON active_orders.assigned_rider_id = riders.actor_id
-      AND active_orders.status IN ('READY', 'PICKED_UP')
-     WHERE riders.actor_id = ANY($1::uuid[])
+    `SELECT r.actor_id AS rider_id FROM riders r
+     WHERE r.actor_id = ANY($1::uuid[])
        AND NOT EXISTS (
-         SELECT 1
-         FROM dispatch_offers
-         WHERE order_id = $2
-           AND rider_id = riders.actor_id
+         SELECT 1 FROM dispatch_offers o
+         WHERE o.order_id = $2 AND o.rider_id = r.actor_id
+           AND (o.status = 'PENDING' OR
+                COALESCE(o.responded_at, o.created_at) >
+                  clock_timestamp() - ($3 * interval '1 second'))
        )
-     GROUP BY riders.actor_id, riders.capacity
-     HAVING count(active_orders.id) < riders.capacity`,
-    [onlineRiderIds, orderId],
+       AND (SELECT count(*) FROM orders
+            WHERE assigned_rider_id = r.actor_id AND status IN ('READY', 'PICKED_UP'))
+         + (SELECT count(*) FROM dispatch_offers
+            WHERE rider_id = r.actor_id AND status = 'PENDING'
+              AND expires_at > clock_timestamp()) < r.capacity`,
+    [onlineIds, orderId, REOFFER_COOLDOWN_SECONDS],
   );
-  return new Set(result.rows.map((row) => row.rider_id));
+  return new Set(result.rows.map(row => row.rider_id));
+}
+
+async function reserveNearestRider(
+  client: PoolClient,
+  orderId: string,
+  latitude: number,
+  longitude: number,
+  radius: number,
+): Promise<OfferResult | null> {
+  // Expand the candidate window if the closest riders are full or offline.
+  // No arbitrary 100-rider cutoff can starve an otherwise dispatchable order.
+  const examined = new Set<string>();
+  for (let count = 100; ; count *= 2) {
+    const nearby = await redisClient.geoSearchWith(
+      RIDER_LOCATIONS_KEY, { longitude, latitude }, { radius, unit: "km" },
+      ["WITHDIST"], { SORT: "ASC", COUNT: count },
+    );
+    const ids = nearby.map(member => member.member).filter(id => !examined.has(id));
+    for (const id of ids) examined.add(id);
+    const eligible = await findEligibleRiders(client, orderId, ids);
+    for (const id of ids) {
+      if (!eligible.has(id)) continue;
+      const rider = await lockRider(client, id, true);
+      if (!rider) continue;
+      if (!(await redisClient.exists(`riders:online:${id}`))) continue;
+      const load = await riderLoad(client, id);
+      if (load.active + load.reserved >= rider.capacity) continue;
+      const result = await client.query<OfferResult>(
+        `INSERT INTO dispatch_offers (order_id, rider_id, expires_at)
+         VALUES ($1, $2, clock_timestamp() + ($3 * interval '1 second'))
+         RETURNING id, order_id, rider_id, expires_at`,
+        [orderId, id, OFFER_TTL_SECONDS],
+      );
+      return result.rows[0];
+    }
+    if (nearby.length < count) return null;
+  }
 }
 
 async function createNextOfferForOrder(orderId: string): Promise<OfferResult | null> {
-  return withTransaction(async (client) => {
+  return withTransaction(async client => {
+    const locked = await lockOrder(client, orderId, true);
+    if (!locked || locked.status !== "READY" || locked.assigned_rider_id) return null;
+
     const result = await client.query<DispatchOrder>(
-      `SELECT orders.id AS order_id,
-              orders.restaurant_id,
-              restaurant_locations.latitude,
-              restaurant_locations.longitude,
-              dispatch_outbox.search_radius_km
-       FROM orders
-       JOIN dispatch_outbox ON dispatch_outbox.order_id = orders.id
-       LEFT JOIN restaurant_locations
-         ON restaurant_locations.restaurant_id = orders.restaurant_id
-       WHERE orders.id = $1
-         AND orders.status = 'READY'
-         AND orders.assigned_rider_id IS NULL
-         AND dispatch_outbox.dispatch_completed_at IS NULL
-         AND dispatch_outbox.next_attempt_at <= now()
-       FOR UPDATE OF orders, dispatch_outbox`,
+      `SELECT l.latitude, l.longitude, q.search_radius_km,
+              q.next_attempt_at <= clock_timestamp() AS due
+       FROM dispatch_outbox q
+       JOIN orders o ON o.id = q.order_id
+       LEFT JOIN restaurant_locations l ON l.restaurant_id = o.restaurant_id
+       WHERE q.order_id = $1 AND q.dispatch_completed_at IS NULL`,
       [orderId],
     );
     const order = result.rows[0];
-    if (!order) {
-      return null;
-    }
+    if (!order) return null;
 
-    const pending = await client.query(
-      `SELECT 1 FROM dispatch_offers
-       WHERE order_id = $1 AND status = 'PENDING' AND expires_at > now()`,
+    // Expiration and replacement happen under the same order lock. An expired
+    // offer cannot block the partial unique index or race with acceptance.
+    const expired = await client.query(
+      `UPDATE dispatch_offers SET status = 'EXPIRED', responded_at = clock_timestamp()
+       WHERE order_id = $1 AND status = 'PENDING' AND expires_at <= clock_timestamp()`,
       [orderId],
     );
-    if (pending.rowCount) {
-      return null;
-    }
-
-    if (order.latitude === null || order.longitude === null) {
-      await client.query(
-        `UPDATE dispatch_outbox
-         SET next_attempt_at = now() + ($2 * interval '1 second')
-         WHERE order_id = $1`,
-        [orderId, RETRY_DELAY_SECONDS],
-      );
-      return null;
-    }
-
-    const nearby = await redisClient.geoSearchWith(
-      RIDER_LOCATIONS_KEY,
-      { longitude: order.longitude, latitude: order.latitude },
-      { radius: Number(order.search_radius_km), unit: "km" },
-      ["WITHDIST"],
-      { SORT: "ASC", COUNT: 100 },
+    const radius = expired.rowCount ? nextRadius(Number(order.search_radius_km)) : Number(order.search_radius_km);
+    if (!order.due && !expired.rowCount) return null;
+    const pending = await client.query(
+      "SELECT 1 FROM dispatch_offers WHERE order_id = $1 AND status = 'PENDING'",
+      [orderId],
     );
-    const eligible = await findEligibleRiders(
-      client,
-      orderId,
-      nearby.map((member) => ({
-        riderId: member.member,
-        distanceKm: Number(member.distance),
-      })),
-    );
-    const candidate = nearby.find((member) => eligible.has(member.member));
+    if (pending.rowCount) return null;
 
-    if (!candidate) {
-      await client.query(
-        `UPDATE dispatch_outbox
-         SET search_radius_km = $2,
-             next_attempt_at = now() + ($3 * interval '1 second')
-         WHERE order_id = $1`,
-        [orderId, nextRadius(Number(order.search_radius_km)), RETRY_DELAY_SECONDS],
-      );
-      return null;
-    }
+    const offer = order.latitude === null || order.longitude === null
+      ? null
+      : await reserveNearestRider(client, orderId, order.latitude, order.longitude, radius);
 
-    const offer = await client.query<OfferResult>(
-      `INSERT INTO dispatch_offers (order_id, rider_id, expires_at)
-       VALUES ($1, $2, now() + ($3 * interval '1 second'))
-       RETURNING id, order_id, rider_id, expires_at`,
-      [orderId, candidate.member, OFFER_TTL_SECONDS],
+    await client.query(
+      `UPDATE dispatch_outbox SET search_radius_km = $2,
+        next_attempt_at = COALESCE($3::timestamptz, clock_timestamp() + ($4 * interval '1 second'))
+       WHERE order_id = $1`,
+      [orderId, offer ? radius : nextRadius(radius), offer?.expires_at ?? null, RETRY_DELAY_SECONDS],
     );
-    return offer.rows[0];
+    return offer;
   });
 }
 
-async function expireOffersAndAdvanceSearch(orderId?: string): Promise<number> {
-  const result = await pool.query(
-    `WITH expired AS (
-       UPDATE dispatch_offers
-       SET status = 'EXPIRED', responded_at = now()
-       WHERE status = 'PENDING' AND expires_at <= now()
-       RETURNING order_id
-     )
-     UPDATE dispatch_outbox
-     SET search_radius_km = CASE
-           WHEN search_radius_km < 5 THEN 5
-           WHEN search_radius_km < 10 THEN 10
-           ELSE 20
-         END,
-         next_attempt_at = now()
-     FROM expired
-     WHERE dispatch_outbox.order_id = expired.order_id
-       AND dispatch_outbox.dispatch_completed_at IS NULL
-       AND ($1::uuid IS NULL OR dispatch_outbox.order_id = $1)`,
-    [orderId ?? null],
-  );
-  return result.rowCount ?? 0;
-}
-
 export async function dispatchReadyOrder(orderId: string): Promise<boolean> {
-  await expireOffersAndAdvanceSearch(orderId);
   return (await createNextOfferForOrder(orderId)) !== null;
 }
 
 export async function dispatchReadyOrders(): Promise<number> {
-  await expireOffersAndAdvanceSearch();
   const result = await pool.query<{ order_id: string }>(
-    `SELECT orders.id AS order_id
-     FROM orders
-     JOIN dispatch_outbox ON dispatch_outbox.order_id = orders.id
-     WHERE orders.status = 'READY'
-       AND orders.assigned_rider_id IS NULL
-       AND dispatch_outbox.dispatch_completed_at IS NULL
-       AND dispatch_outbox.next_attempt_at <= now()
-       AND NOT EXISTS (
-         SELECT 1
-         FROM dispatch_offers
-         WHERE dispatch_offers.order_id = orders.id
-           AND dispatch_offers.status = 'PENDING'
-           AND dispatch_offers.expires_at > now()
-       )
-     ORDER BY dispatch_outbox.created_at
-     LIMIT 50`,
+    `SELECT q.order_id FROM dispatch_outbox q JOIN orders o ON o.id = q.order_id
+     WHERE o.status = 'READY' AND o.assigned_rider_id IS NULL
+       AND q.dispatch_completed_at IS NULL
+       AND (q.next_attempt_at <= clock_timestamp() OR EXISTS (
+         SELECT 1 FROM dispatch_offers WHERE order_id = q.order_id
+           AND status = 'PENDING' AND expires_at <= clock_timestamp()
+       ))
+     ORDER BY q.next_attempt_at, q.created_at LIMIT $1`,
+    [BATCH_SIZE],
   );
 
   let created = 0;
-  for (const { order_id } of result.rows) {
-    if (await createNextOfferForOrder(order_id)) {
-      created += 1;
+  const errors: unknown[] = [];
+  for (let i = 0; i < result.rows.length; i += WORKER_CONCURRENCY) {
+    const outcomes = await Promise.allSettled(result.rows.slice(i, i + WORKER_CONCURRENCY)
+      .map(({ order_id }) => createNextOfferForOrder(order_id)));
+    for (const outcome of outcomes) {
+      if (outcome.status === "rejected") errors.push(outcome.reason);
+      else if (outcome.value) created++;
     }
   }
+  if (errors.length) throw new AggregateError(errors, "Dispatch batch partially failed");
   return created;
 }
 
@@ -225,140 +219,80 @@ export type RiderOffer = {
 
 export async function listRiderOffers(riderId: string): Promise<RiderOffer[]> {
   const result = await pool.query<RiderOffer>(
-    `SELECT dispatch_offers.id,
-            dispatch_offers.order_id,
-            orders.restaurant_id,
-            orders.total_cents,
-            dispatch_offers.expires_at
-     FROM dispatch_offers
-     JOIN orders ON orders.id = dispatch_offers.order_id
-     WHERE dispatch_offers.rider_id = $1
-       AND dispatch_offers.status = 'PENDING'
-       AND dispatch_offers.expires_at > now()
-     ORDER BY dispatch_offers.created_at`,
+    `SELECT f.id, f.order_id, o.restaurant_id, o.total_cents, f.expires_at
+     FROM dispatch_offers f JOIN orders o ON o.id = f.order_id
+     WHERE f.rider_id = $1 AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
+       AND o.status = 'READY' AND o.assigned_rider_id IS NULL
+     ORDER BY f.created_at`,
     [riderId],
   );
   return result.rows;
+}
+
+async function ownOfferOrder(client: PoolClient, offerId: string, riderId: string): Promise<string> {
+  const result = await client.query<{ order_id: string }>(
+    "SELECT order_id FROM dispatch_offers WHERE id = $1 AND rider_id = $2",
+    [offerId, riderId],
+  );
+  if (!result.rows[0]) throw Errors.notFound("Offer");
+  return result.rows[0].order_id;
 }
 
 export async function acceptRiderOffer(
   offerId: string,
   riderId: string,
 ): Promise<{ order_id: string; assigned_rider_id: string }> {
-  const acceptedOrder = await withTransaction(async (client) => {
-    const result = await client.query<{
-      id: string;
-      order_id: string;
-      rider_id: string;
-      status: string;
-      expires_at: Date;
-      assigned_rider_id: string | null;
-      order_status: string;
-    }>(
-      `SELECT dispatch_offers.id,
-              dispatch_offers.order_id,
-              dispatch_offers.rider_id,
-              dispatch_offers.status,
-              dispatch_offers.expires_at,
-              orders.assigned_rider_id,
-              orders.status AS order_status
-       FROM dispatch_offers
-       JOIN orders ON orders.id = dispatch_offers.order_id
-       WHERE dispatch_offers.id = $1
-       FOR UPDATE OF dispatch_offers, orders`,
-      [offerId],
+  const accepted = await withTransaction(async client => {
+    const orderId = await ownOfferOrder(client, offerId, riderId);
+    const order = await lockOrder(client, orderId);
+    if (!order) throw Errors.notFound("Order");
+
+    const result = await client.query<{ status: string }>(
+      "SELECT status FROM dispatch_offers WHERE id = $1 FOR UPDATE", [offerId],
     );
     const offer = result.rows[0];
-    if (!offer || offer.rider_id !== riderId) {
-      throw Errors.notFound("Offer");
+    if (offer?.status === "ACCEPTED" && order.assigned_rider_id === riderId
+      && order.status !== "CANCELLED") {
+      return { order_id: orderId, assigned_rider_id: riderId };
     }
-
-    if (offer.status === "ACCEPTED" && offer.assigned_rider_id === riderId) {
-      return { order_id: offer.order_id, assigned_rider_id: riderId };
-    }
-    if (
-      offer.status !== "PENDING" ||
-      offer.expires_at <= new Date() ||
-      offer.order_status !== "READY" ||
-      offer.assigned_rider_id !== null
-    ) {
+    if (offer?.status !== "PENDING" || order.status !== "READY" || order.assigned_rider_id) {
       throw Errors.conflict("OFFER_UNAVAILABLE", "This offer is no longer available");
     }
-
-    const capacity = await client.query<{ capacity: number }>(
-      `SELECT capacity FROM riders WHERE actor_id = $1 FOR UPDATE`,
-      [riderId],
-    );
-    const activeOrders = await client.query<{ count: number }>(
-      `SELECT count(*)::int AS count
-       FROM orders
-       WHERE assigned_rider_id = $1 AND status IN ('READY', 'PICKED_UP')`,
-      [riderId],
-    );
-    if (
-      !capacity.rows[0] ||
-      activeOrders.rows[0].count >= capacity.rows[0].capacity
-    ) {
+    const rider = await lockRider(client, riderId);
+    if (!rider || (await riderLoad(client, riderId)).active >= rider.capacity) {
       throw Errors.conflict("RIDER_AT_CAPACITY", "Rider capacity is full");
     }
+    if (!(await redisClient.exists(`riders:online:${riderId}`))) {
+      throw Errors.conflict("RIDER_OFFLINE", "Rider location is stale");
+    }
 
-    await client.query(
-      `UPDATE orders SET assigned_rider_id = $2 WHERE id = $1`,
-      [offer.order_id, riderId],
-    );
-    await client.query(
-      `UPDATE dispatch_offers
-       SET status = 'ACCEPTED', responded_at = now()
-       WHERE id = $1`,
+    // Use DB wall time AFTER waiting for locks, not transaction start time.
+    const changed = await client.query(
+      `UPDATE dispatch_offers SET status = 'ACCEPTED', responded_at = clock_timestamp()
+       WHERE id = $1 AND status = 'PENDING' AND expires_at > clock_timestamp()`,
       [offerId],
     );
-    await client.query(
-      `UPDATE dispatch_outbox
-       SET dispatch_completed_at = now()
-       WHERE order_id = $1`,
-      [offer.order_id],
-    );
-    return { order_id: offer.order_id, assigned_rider_id: riderId };
+    if (!changed.rowCount) throw Errors.conflict("OFFER_UNAVAILABLE", "This offer is no longer available");
+    await client.query("UPDATE orders SET assigned_rider_id = $2 WHERE id = $1", [orderId, riderId]);
+    await client.query("UPDATE dispatch_outbox SET dispatch_completed_at = clock_timestamp() WHERE order_id = $1", [orderId]);
+    return { order_id: orderId, assigned_rider_id: riderId };
   });
-  await publishOrderTrackingUpdate(acceptedOrder.order_id, "assignment");
-  return acceptedOrder;
+  await publishOrderTrackingUpdate(accepted.order_id, "assignment");
+  return accepted;
 }
 
-export async function declineRiderOffer(
-  offerId: string,
-  riderId: string,
-): Promise<void> {
-  await withTransaction(async (client) => {
-    const result = await client.query<{ order_id: string; status: string }>(
-      `SELECT order_id, status FROM dispatch_offers
-       WHERE id = $1 AND rider_id = $2
-       FOR UPDATE`,
-      [offerId, riderId],
+export async function declineRiderOffer(offerId: string, riderId: string): Promise<void> {
+  await withTransaction(async client => {
+    const orderId = await ownOfferOrder(client, offerId, riderId);
+    await lockOrder(client, orderId);
+    const result = await client.query(
+      `UPDATE dispatch_offers SET status = 'DECLINED', responded_at = clock_timestamp()
+       WHERE id = $1 AND status = 'PENDING' AND expires_at > clock_timestamp()`, [offerId],
     );
-    const offer = result.rows[0];
-    if (!offer) {
-      throw Errors.notFound("Offer");
-    }
-    if (offer.status !== "PENDING") {
-      return;
-    }
-
+    if (!result.rowCount) return;
     await client.query(
-      `UPDATE dispatch_offers
-       SET status = 'DECLINED', responded_at = now()
-       WHERE id = $1`,
-      [offerId],
-    );
-    await client.query(
-      `UPDATE dispatch_outbox
-       SET search_radius_km = CASE
-             WHEN search_radius_km < 5 THEN 5
-             WHEN search_radius_km < 10 THEN 10
-             ELSE 20
-           END,
-           next_attempt_at = now()
-       WHERE order_id = $1 AND dispatch_completed_at IS NULL`,
-      [offer.order_id],
+      `UPDATE dispatch_outbox SET next_attempt_at = clock_timestamp()
+       WHERE order_id = $1 AND dispatch_completed_at IS NULL`, [orderId],
     );
   });
 }

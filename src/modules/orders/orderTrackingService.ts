@@ -2,9 +2,11 @@ import { env } from "../../config/env.js";
 import { pool } from "../../config/database.js";
 import { redisClient } from "../../config/redis.js";
 import type { FastifyBaseLogger } from "fastify";
+import type { OrderStatus } from "./orderState.js";
 import type { UserRole } from "../../plugins/auth.js";
 import { Errors } from "../../utils/errors.js";
-import { getRoadRoute } from "./roadRoutingClient.js";
+import { getRoadRoute, type Coordinate } from "./roadRoutingClient.js";
+import { trackingChannel } from "./trackingHub.js";
 
 const RIDER_LOCATIONS_KEY = "riders:locations";
 const RIDER_ONLINE_PREFIX = "riders:online:";
@@ -12,7 +14,9 @@ const RIDER_ONLINE_PREFIX = "riders:online:";
 type TrackingOrderRow = {
   id: string;
   customer_id: string;
-  status: string;
+  status: OrderStatus;
+  payment_status: "PENDING" | "SUCCEEDED" | "FAILED";
+  status_changed_at: Date;
   assigned_rider_id: string | null;
   delivery_latitude: number | null;
   delivery_longitude: number | null;
@@ -22,11 +26,15 @@ type TrackingOrderRow = {
 
 export type TrackingSnapshot = {
   order_id: string;
-  status: string;
+  assigned_rider_id: string | null;
+  status: OrderStatus;
+  payment_status: "PENDING" | "SUCCEEDED" | "FAILED";
+  status_changed_at: string;
   rider_location: { latitude: number; longitude: number } | null;
   eta_minutes: number | null;
   eta_status:
     | "estimated"
+    | "approximate"
     | "not_in_delivery_stage"
     | "unassigned"
     | "missing_delivery_location"
@@ -43,10 +51,6 @@ export type TrackingSnapshot = {
   observed_at: string;
 };
 
-export function trackingChannel(orderId: string): string {
-  return `orders:${orderId}:tracking`;
-}
-
 async function findTrackingOrder(
   orderId: string,
   actor: { sub: string; role: UserRole },
@@ -55,6 +59,8 @@ async function findTrackingOrder(
     `SELECT orders.id,
             orders.customer_id,
             orders.status,
+            orders.payment_status,
+            orders.status_changed_at,
             orders.assigned_rider_id,
             orders.delivery_latitude,
             orders.delivery_longitude,
@@ -74,6 +80,18 @@ async function findTrackingOrder(
     throw Errors.forbidden("You cannot track this order");
   }
   return order;
+}
+
+// A conservative fallback (25 km/h, 1.3x straight-line distance for road
+// detours). This is explicitly approximate; it does not claim live traffic.
+export function approximateTravelSeconds(from: Coordinate, to: Coordinate): number {
+  const rad = (degrees: number) => degrees * Math.PI / 180;
+  const dLat = rad(to.latitude - from.latitude);
+  const dLng = rad(to.longitude - from.longitude);
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(rad(from.latitude)) * Math.cos(rad(to.latitude)) * Math.sin(dLng / 2) ** 2;
+  const km = 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a))));
+  return Math.round(km * 1.3 / 25 * 3600);
 }
 
 async function calculateEta(
@@ -103,50 +121,38 @@ async function calculateEta(
   if (!riderLocation) {
     return unavailable("stale_rider_location");
   }
-  if (!env.ROUTING_BASE_URL) {
-    return unavailable("routing_not_configured");
-  }
 
-  let riderToPickupSeconds: number | null = null;
-  let pickupToCustomerSeconds: number;
-  if (order.status === "READY") {
-    if (order.pickup_latitude === null || order.pickup_longitude === null) {
-      return unavailable("missing_pickup_location");
-    }
-    const pickupLocation = {
-      latitude: order.pickup_latitude,
-      longitude: order.pickup_longitude,
-    };
-    const firstMile = await getRoadRoute(riderLocation, pickupLocation);
-    const lastMile = await getRoadRoute(pickupLocation, {
-      latitude: order.delivery_latitude,
-      longitude: order.delivery_longitude,
-    });
-    if (!firstMile || !lastMile) {
-      return unavailable("no_route");
-    }
-    riderToPickupSeconds = firstMile.durationSeconds;
-    pickupToCustomerSeconds = lastMile.durationSeconds;
-  } else {
-    const lastMile = await getRoadRoute(riderLocation, {
-      latitude: order.delivery_latitude,
-      longitude: order.delivery_longitude,
-    });
-    if (!lastMile) {
-      return unavailable("no_route");
-    }
-    pickupToCustomerSeconds = lastMile.durationSeconds;
+  const destination = { latitude: order.delivery_latitude, longitude: order.delivery_longitude };
+  const pickup = order.status === "READY"
+    ? { latitude: order.pickup_latitude, longitude: order.pickup_longitude }
+    : null;
+  if (pickup && (pickup.latitude === null || pickup.longitude === null)) {
+    return unavailable("missing_pickup_location");
   }
+  const pickupPoint = pickup as Coordinate | null;
+  const legs: Array<[Coordinate, Coordinate]> = pickupPoint
+    ? [[riderLocation, pickupPoint], [pickupPoint, destination]]
+    : [[riderLocation, destination]];
 
-  const totalSeconds =
-    (riderToPickupSeconds ?? 0) + pickupToCustomerSeconds;
+  let seconds: number[] | null = null;
+  if (env.ROUTING_BASE_URL) {
+    try {
+      const routes = await Promise.all(legs.map(([from, to]) => getRoadRoute(from, to)));
+      if (routes.every(route => route !== null)) seconds = routes.map(route => route!.durationSeconds);
+    } catch {
+      // Use a transparent distance-based estimate when the router is unavailable.
+    }
+  }
+  const status = seconds ? "estimated" : "approximate";
+  seconds ??= legs.map(([from, to]) => approximateTravelSeconds(from, to));
+  const totalSeconds = seconds.reduce((sum, leg) => sum + leg, 0);
   return {
     etaMinutes: Math.ceil(totalSeconds / 60),
-    status: "estimated",
+    status,
     breakdown: {
-      rider_to_pickup_seconds: riderToPickupSeconds,
+      rider_to_pickup_seconds: pickupPoint ? seconds[0] : null,
       pickup_handoff_seconds: null,
-      pickup_to_customer_seconds: pickupToCustomerSeconds,
+      pickup_to_customer_seconds: seconds[seconds.length - 1],
     },
   };
 }
@@ -160,6 +166,7 @@ export async function getTrackingSnapshot(
   let riderLocation: TrackingSnapshot["rider_location"] = null;
 
   if (
+    (order.status === "READY" || order.status === "PICKED_UP") &&
     order.assigned_rider_id &&
     (await redisClient.exists(
       `${RIDER_ONLINE_PREFIX}${order.assigned_rider_id}`,
@@ -194,7 +201,10 @@ export async function getTrackingSnapshot(
 
   return {
     order_id: order.id,
+    assigned_rider_id: ["READY", "PICKED_UP"].includes(order.status) ? order.assigned_rider_id : null,
     status: order.status,
+    payment_status: order.payment_status,
+    status_changed_at: order.status_changed_at.toISOString(),
     rider_location: riderLocation,
     eta_minutes: eta.etaMinutes,
     eta_status: eta.status,
@@ -207,26 +217,11 @@ export async function publishOrderTrackingUpdate(
   orderId: string,
   type: "status" | "assignment" | "location",
 ): Promise<void> {
-  await redisClient.publish(
-    trackingChannel(orderId),
-    JSON.stringify({ type, order_id: orderId }),
-  );
-}
-
-export async function publishRiderTrackingUpdates(
-  riderId: string,
-): Promise<void> {
-  const result = await pool.query<{ id: string }>(
-    `SELECT id
-     FROM orders
-     WHERE assigned_rider_id = $1
-       AND status IN ('READY', 'PICKED_UP')`,
-    [riderId],
-  );
-
-  await Promise.all(
-    result.rows.map(({ id }) =>
-      publishOrderTrackingUpdate(id, "location"),
-    ),
-  );
+  // A notification failure must not turn an already committed mutation into
+  // an HTTP 500. Open streams periodically reconcile against the source of truth.
+  try {
+    await redisClient.publish(trackingChannel(orderId), JSON.stringify({ type, order_id: orderId }));
+  } catch (error) {
+    console.error("Tracking notification failed", { orderId, type, error: error instanceof Error ? error.name : "unknown" });
+  }
 }

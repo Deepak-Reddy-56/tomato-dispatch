@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { pruneStaleRiderLocations } from "../riders/riderLocationService.js";
 import { dispatchReadyOrders } from "./dispatchOfferService.js";
 
 const POLL_INTERVAL_MS = 1_000;
@@ -15,7 +16,7 @@ export function startDispatchOutboxWorker(app: FastifyInstance): void {
   };
 
   const run = () => {
-    activeRun = dispatchReadyOrders()
+    activeRun = pruneStaleRiderLocations().then(dispatchReadyOrders)
       .then((offers) => {
         if (offers > 0) {
           app.log.info({ count: offers }, "Created rider dispatch offers");
@@ -30,7 +31,7 @@ export function startDispatchOutboxWorker(app: FastifyInstance): void {
       });
   };
 
-  app.addHook("onClose", async () => {
+  app.addHook("preClose", async () => {
     stopped = true;
     if (timer) {
       clearTimeout(timer);

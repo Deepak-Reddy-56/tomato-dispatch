@@ -3,6 +3,9 @@ import { ZodError } from "zod";
 import { AppError } from "../utils/errors.js";
 
 export function registerErrorHandler(app: FastifyInstance) {
+  app.setNotFoundHandler((_request, reply) => {
+    return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Route not found" } });
+  });
   app.setErrorHandler((error: FastifyError | Error, request, reply) => {
     if (error instanceof AppError) {
       return reply.status(error.statusCode).send({

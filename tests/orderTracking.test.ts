@@ -136,7 +136,7 @@ it("authorizes tracking, estimates road-route ETA, and streams updates", async (
 
   const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
   const streamResponse = await fetch(
-    `${baseUrl}/api/orders/${orderId}/tracking/events`,
+    `${baseUrl}/api/orders/${orderId}/track`,
     { headers: { authorization: `Bearer ${customerToken}` } },
   );
   assert.equal(streamResponse.status, 200);

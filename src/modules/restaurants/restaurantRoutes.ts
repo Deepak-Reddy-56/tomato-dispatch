@@ -5,13 +5,35 @@ import { z } from "zod";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 const locationSchema = z.object({
-  latitude: z.number().min(-90).max(90),
+  latitude: z.number().min(-85.05112878).max(85.05112878),
   longitude: z.number().min(-180).max(180),
 });
 
 export async function registerRestaurantRoutes(
   app: FastifyInstance,
 ): Promise<void> {
+  app.get<{ Params: { id: string } }>(
+    "/api/restaurants/:id/menu",
+    {
+      preHandler: app.requireRole("customer", "restaurant", "admin"),
+      schema: {
+        tags: ["Restaurants"],
+        security: [{ bearerAuth: [] }],
+        params: {
+          type: "object", required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async request => {
+      const { id } = paramsSchema.parse(request.params);
+      const result = await pool.query(
+        `SELECT id, name, price_cents FROM menu_items
+         WHERE restaurant_id = $1 AND active = true ORDER BY id`, [id],
+      );
+      return { items: result.rows };
+    },
+  );
   app.put(
     "/api/restaurants/:id/location",
     {
@@ -29,7 +51,7 @@ export async function registerRestaurantRoutes(
           required: ["latitude", "longitude"],
           additionalProperties: false,
           properties: {
-            latitude: { type: "number", minimum: -90, maximum: 90 },
+            latitude: { type: "number", minimum: -85.05112878, maximum: 85.05112878 },
             longitude: { type: "number", minimum: -180, maximum: 180 },
           },
         },

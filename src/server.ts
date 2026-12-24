@@ -1,21 +1,35 @@
-
 import { buildApp } from "./app.js";
+import { pool } from "./config/database.js";
 import { env } from "./config/env.js";
 import { startDispatchOutboxWorker } from "./modules/dispatch/dispatchOutboxWorker.js";
 
-const start = async () => {
-    const app = await buildApp();
-
+async function start() {
+  const app = await buildApp();
+  let stopping = false;
+  async function shutdown() {
+    if (stopping) return;
+    stopping = true;
     try {
-        startDispatchOutboxWorker(app);
-        await app.listen({
-            port: env.PORT,
-            host: "0.0.0.0"
-        });
+      await app.close();
+      await pool.end();
     } catch (error) {
-        app.log.error(error);
-        process.exit(1);
+      app.log.error(error);
+      process.exitCode = 1;
     }
-};
+  }
+  process.once("SIGINT", () => void shutdown());
+  process.once("SIGTERM", () => void shutdown());
+  try {
+    startDispatchOutboxWorker(app);
+    await app.listen({ port: env.PORT, host: "0.0.0.0" });
+  } catch (error) {
+    app.log.error(error);
+    process.exitCode = 1;
+    await shutdown();
+  }
+}
 
-start();
+void start().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

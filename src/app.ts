@@ -8,19 +8,18 @@ import { registerErrorHandler } from "./plugins/errorHandler.js";
 import { registerOrderRoutes } from "./modules/orders/orderRoutes.js";
 import { registerOrderTrackingRoutes } from "./modules/orders/orderTrackingRoutes.js";
 import { registerPaymentRoutes } from "./modules/payments/paymentRoutes.js";
-import { connectRedis } from "./config/redis.js";
+import { pool } from "./config/database.js";
+import { redisClient, connectRedis } from "./config/redis.js";
 import { registerRiderRoutes } from "./modules/riders/riderRoutes.js";
 import { registerRiderOfferRoutes } from "./modules/riders/riderOfferRoutes.js";
 import { registerRestaurantRoutes } from "./modules/restaurants/restaurantRoutes.js";
+import { registerSupportRoutes } from "./modules/support/supportRoutes.js";
 import { registerEvalRoutes } from "./modules/eval/evalRoutes.js";
 
 
-
-
 export async function buildApp(options: { logger?: boolean } = {}) {
-    
     const app = Fastify({
-        logger: options.logger ?? true
+        logger: options.logger === false ? false : { redact: ["req.headers.authorization", "req.headers.x-signature"] }
     });
 
     registerErrorHandler(app);
@@ -69,6 +68,7 @@ export async function buildApp(options: { logger?: boolean } = {}) {
     await registerRiderOfferRoutes(app);
     await registerRestaurantRoutes(app);
     await registerEvalRoutes(app);
+    await registerSupportRoutes(app);
 
     // Health check
     app.get("/health", {
@@ -92,6 +92,14 @@ export async function buildApp(options: { logger?: boolean } = {}) {
     });
 
 
+    app.get("/ready", { schema: { tags: ["Health"] } }, async (_request, reply) => {
+        try {
+            await Promise.all([pool.query("SELECT 1"), redisClient.ping()]);
+            return { status: "ready" };
+        } catch {
+            return reply.code(503).send({ error: { code: "NOT_READY", message: "Dependencies unavailable" } });
+        }
+    });
 
     return app;
 }

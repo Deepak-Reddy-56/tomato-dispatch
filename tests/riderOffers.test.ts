@@ -130,8 +130,8 @@ it("offers ready orders to nearby riders and atomically assigns an accepted orde
   });
   assert.equal(offersResponse.statusCode, 200);
   const offers = offersResponse.json<
-    Array<{ id: string; order_id: string; restaurant_id: string }>
-  >();
+    { offers: Array<{ offer_id: string; order_id: string; restaurant_id: string }> }
+  >().offers;
   assert.equal(offers.length, 1);
   assert.equal(offers[0].order_id, orderId);
   assert.equal(offers[0].restaurant_id, restaurantId);
@@ -141,7 +141,7 @@ it("offers ready orders to nearby riders and atomically assigns an accepted orde
     url: `/api/riders/${otherRiderId}/offers`,
     headers: { authorization: `Bearer ${otherRiderToken}` },
   });
-  assert.deepEqual(otherRiderOffers.json(), []);
+  assert.deepEqual(otherRiderOffers.json(), { offers: [] });
 
   const forbiddenOffers = await app.inject({
     method: "GET",
@@ -152,14 +152,14 @@ it("offers ready orders to nearby riders and atomically assigns an accepted orde
 
   const wrongRiderAccept = await app.inject({
     method: "POST",
-    url: `/api/riders/${otherRiderId}/offers/${offers[0].id}/accept`,
+    url: `/api/riders/${otherRiderId}/offers/${offers[0].offer_id}/accept`,
     headers: { authorization: `Bearer ${otherRiderToken}` },
   });
   assert.equal(wrongRiderAccept.statusCode, 404);
 
   const declined = await app.inject({
     method: "POST",
-    url: `/api/riders/${riderId}/offers/${offers[0].id}/decline`,
+    url: `/api/riders/${riderId}/offers/${offers[0].offer_id}/decline`,
     headers: { authorization: `Bearer ${riderToken}` },
   });
   assert.equal(declined.statusCode, 204);
@@ -171,8 +171,8 @@ it("offers ready orders to nearby riders and atomically assigns an accepted orde
     headers: { authorization: `Bearer ${otherRiderToken}` },
   });
   const nextRiderOffers = nextRiderOffersResponse.json<
-    Array<{ id: string; order_id: string }>
-  >();
+    { offers: Array<{ offer_id: string; order_id: string }> }
+  >().offers;
   assert.equal(nextRiderOffers.length, 1);
   assert.equal(nextRiderOffers[0].order_id, orderId);
 
@@ -180,7 +180,7 @@ it("offers ready orders to nearby riders and atomically assigns an accepted orde
     `UPDATE dispatch_offers
      SET expires_at = now() - interval '1 second'
      WHERE id = $1`,
-    [nextRiderOffers[0].id],
+    [nextRiderOffers[0].offer_id],
   );
   assert.equal(await dispatchReadyOrder(orderId), true);
 
@@ -190,14 +190,14 @@ it("offers ready orders to nearby riders and atomically assigns an accepted orde
     headers: { authorization: `Bearer ${thirdRiderToken}` },
   });
   const thirdRiderOffers = thirdRiderOffersResponse.json<
-    Array<{ id: string; order_id: string }>
-  >();
+    { offers: Array<{ offer_id: string; order_id: string }> }
+  >().offers;
   assert.equal(thirdRiderOffers.length, 1);
   assert.equal(thirdRiderOffers[0].order_id, orderId);
 
   const accepted = await app.inject({
     method: "POST",
-    url: `/api/riders/${thirdRiderId}/offers/${thirdRiderOffers[0].id}/accept`,
+    url: `/api/riders/${thirdRiderId}/offers/${thirdRiderOffers[0].offer_id}/accept`,
     headers: { authorization: `Bearer ${thirdRiderToken}` },
   });
   assert.equal(accepted.statusCode, 200);
@@ -215,7 +215,7 @@ it("offers ready orders to nearby riders and atomically assigns an accepted orde
 
   const repeatedAccept = await app.inject({
     method: "POST",
-    url: `/api/riders/${thirdRiderId}/offers/${thirdRiderOffers[0].id}/accept`,
+    url: `/api/riders/${thirdRiderId}/offers/${thirdRiderOffers[0].offer_id}/accept`,
     headers: { authorization: `Bearer ${thirdRiderToken}` },
   });
   assert.equal(repeatedAccept.statusCode, 200);

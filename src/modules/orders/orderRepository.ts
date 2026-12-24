@@ -47,6 +47,7 @@ export type OrderDetailRow = {
   payment_status: "PENDING" | "SUCCEEDED" | "FAILED";
   total_cents: number;
   created_at: Date;
+  status_changed_at: Date;
   items: OrderDetailItem[];
 };
 
@@ -136,7 +137,7 @@ export async function updateOrderStatus(
 ): Promise<OrderRow | undefined> {
   const result = await client.query<OrderRow>(
     `UPDATE orders
-     SET status = $2
+     SET status = $2, status_changed_at = clock_timestamp()
      WHERE id = $1
      RETURNING id, status, total_cents, request_hash`,
     [orderId, status],
@@ -168,6 +169,7 @@ export async function findOrderDetails(
             orders.payment_status,
             orders.total_cents,
             orders.created_at,
+            orders.status_changed_at,
             COALESCE(
               json_agg(
                 json_build_object(

@@ -180,6 +180,10 @@ function assertCanUpdateStatus(
     throw Errors.forbidden("You cannot make this order status change");
   }
 
+  if ((nextStatus === "PICKED_UP" || nextStatus === "DELIVERED") && !order.assigned_rider_id) {
+    throw Errors.conflict("RIDER_REQUIRED", "An assigned rider is required");
+  }
+
   if (nextStatus === "ACCEPTED" && order.payment_status !== "SUCCEEDED") {
     throw Errors.conflict(
       "PAYMENT_REQUIRED",

@@ -1,81 +1,132 @@
 # Tomato Dispatch Backend
 
-Backend API for food ordering and delivery dispatch.
+Node.js 24 / TypeScript / Fastify, PostgreSQL 16 and Redis 7. API-first food delivery dispatch, payment verification, authenticated live tracking and grounded order support.
 
-## Local development
+## Run locally
 
-Requirements: Node.js, npm, and Docker Desktop.
+Copy `.env.example` to `.env`, then:
 
-1. Configure `.env` with `DATABASE_URL` and a private, random `JWT_SECRET` of at least 32 characters. `REDIS_URL` defaults to `redis://127.0.0.1:6379`. Production startup fails if `JWT_SECRET` is missing or evaluation hooks are enabled. Keep `.env` uncommitted.
-2. Start local PostgreSQL and Redis:
+```sh
+docker compose up -d postgres redis
+npm ci
+npm run migrate
+npm run dev
+```
 
-   ```powershell
-   docker compose up -d postgres redis
-   ```
+Use `http://localhost:3000/docs` for OpenAPI, `/health` for liveness and `/ready` for database/Redis readiness. Run `npm run typecheck`, `npm run build` and `npm test` against **disposable local databases**. Tests create and clean their own actors/orders.
 
-3. Apply the SQL files in `database/migrations` once each, in numeric order. For example:
+Migrations are transactional, ordered, recorded by filename, and serialized with a PostgreSQL advisory lock. For an existing database where all migrations through 013 were applied manually, back it up and verify its schema first. Then run `npm run migrate -- --baseline-through=013_dispatch_outbox_database_polling.sql` once. This records your confirmed migration history (it does not validate old schema contents) and applies 014 onward. Never baseline a fresh or partially migrated database.
 
-   ```powershell
-   Get-Content -Raw .\database\migrations\001_create_actors.sql |
-     docker exec -i tomato-dispatch-postgres-1 sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-   ```
+## Architecture
 
-   Repeat with each migration file through `013_dispatch_outbox_database_polling.sql`.
+```mermaid
+flowchart LR
+  C[Customers / restaurants / riders] --> A[Fastify API]
+  P[Payment provider] --> A
+  A --> D[(PostgreSQL)]
+  D --> W[Async dispatch worker]
+  A --> R[(Redis GEO + TTL)]
+  W --> R
+  W --> D
+  D --> S[Tracking snapshot service]
+  R --> H[Shared Redis Pub/Sub hub]
+  H --> S
+  S --> E[Authenticated SSE / support]
+```
 
-4. Run the server and tests:
+- **PostgreSQL is authoritative** for orders, payments, capacity reservations and offer history. A READY transition and durable dispatch-outbox insertion commit together. No dispatch work occurs inside the status HTTP request.
+- The worker polls every second with bounded parallelism. Multiple workers can discover the same job safely: order locks use `FOR UPDATE SKIP LOCKED`, and all order mutations take the order lock first.
+- A pending offer reserves one unit of rider capacity. A rider-row lock serializes reservations and acceptance across *different* orders. Capacity is active assignments (READY or PICKED_UP) plus unexpired pending offers. Partial unique indexes enforce one pending and one accepted offer per order. Delivered/cancelled orders release capacity.
+- Nearest-first Redis GEO discovery starts at 2 km and expands to 20 km. Contended rider rows may be skipped in favor of another eligible rider. Each offer expires after 30 seconds; database wall time is rechecked after lock acquisition. Late accepts return 409, not a duplicate assignment. Declines/expiry trigger reoffer; a 60-second cooldown avoids repeatedly targeting the same rider.
+- Rider pings write only Redis: GEO, a 60-second online key, last-seen sorted set and location invalidation are updated atomically. An atomic sweep removes stale GEO members. No relational query is made per ping. Tracking refreshes from authoritative state on invalidation and every 15 seconds, so Pub/Sub loss is recoverable. One subscriber per API process, not per connection. Slow consumers are disconnected.
+- Route ETA uses a configured private OSRM-compatible router (cached); otherwise a distance-based estimate with a 1.3 detour factor and 25 km/h assumed speed is labeled `approximate`. No external routing provider is configured by default. ETA is unavailable when assignment/coordinates/freshness are missing. It is not a traffic forecast.
 
-   ```powershell
-   npm run dev
-   npm test
-   ```
+## API contract
 
-OpenAPI documentation is available at `/docs`.
+JWT in `Authorization: Bearer TOKEN` for protected endpoints. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook; production identity provisioning is external to this service. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
 
-## Local order API load test
+| Method and path | Role / purpose |
+| --- | --- |
+| POST /api/orders | Customer; required Idempotency-Key |
+| GET /api/orders/:id | Order parties or admin |
+| POST /api/orders/:id/status | Authorized state transition |
+| GET /api/restaurants/:id/menu | Discover actual menu item IDs |
+| PUT /api/restaurants/:id/location | Restaurant pickup coordinates |
+| POST /api/riders/:id/location | Own rider position |
+| GET /api/riders/:id/offers | Own pending offers |
+| POST /api/riders/:id/offers/:offerId/accept | Own live offer |
+| POST /api/riders/:id/offers/:offerId/decline | Own live offer |
+| GET /api/orders/:id/track | Customer/admin SSE |
+| GET /api/orders/:id/tracking | Current authorized tracking snapshot |
+| POST /api/payments/webhook | Signed provider event |
+| POST /api/support/ask | Customer/admin grounded order support |
+| POST /api/eval/actors | Explicit evaluation profile only |
 
-Run `npm run loadtest` with local PostgreSQL and Redis running. The script refuses a non-loopback `DATABASE_URL`, seeds temporary actors and a menu item, submits 5,000 order requests at concurrency 20 by default, reports throughput and latency percentiles, then removes its test data. Override the bounded workload with `LOAD_TEST_REQUESTS` (maximum 100,000) and `LOAD_TEST_CONCURRENCY` (maximum 200). This measures order creation only; its throughput is compared with the 50,000/day average, not a defined peak-load SLA.
+### Order lifecycle
 
-## Create an order
-
-`POST /api/orders` requires a customer JWT and an `Idempotency-Key` header. The server validates menu item IDs, retrieves prices from PostgreSQL, and creates the order and item snapshots in one transaction. It does not accept a client-supplied price.
-
-Example request body:
+Create with a unique `Idempotency-Key` scoped to the customer:
 
 ```json
 {
   "restaurant_id": "550e8400-e29b-41d4-a716-446655440000",
-  "delivery_location": {
-    "latitude": 40.7128,
-    "longitude": -74.006
-  },
-  "items": [
-    {
-      "menu_item_id": "550e8400-e29b-41d4-a716-446655440001",
-      "quantity": 2
-    }
-  ]
+  "delivery_location": {"latitude": 12.98, "longitude": 77.60},
+  "items": [{"menu_item_id":"550e8400-e29b-41d4-a716-446655440001","quantity":2}]
 }
 ```
 
-The response includes `id`, `status`, and `total`. `total` is an integer amount in cents. Repeating the same request with the same customer and idempotency key returns the existing order; reusing that key for a different request returns `409 Conflict`.
+Discover real menu item IDs via the menu endpoint. Price is calculated server-side, and response includes `id`, `status`, `total` (integer cents). Identical retries return the same order; conflicting payload with same key returns 409.
 
-Requests may contain up to 100 lines, with a quantity from 1 to 1000 per line.
-`delivery_location` is required and contains the customer's delivery coordinates. The API rejects missing or out-of-range coordinates. Older orders created before this requirement may not have coordinates, so their ETA can remain unavailable.
+`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. Only paid orders can be accepted. Restaurant advances to ACCEPTED/READY; assigned rider advances pickup/delivery. Customers may cancel while PLACED; restaurant/admin may cancel before pickup. Admin may advance legal transitions but cannot bypass payment or assigned-rider requirements. Status requests use `{"status":"READY"}`.
 
-`GET /api/orders/:id` returns the order and saved item/price snapshots to its customer, restaurant, assigned rider, or an admin. `POST /api/orders/:id/status` accepts a JSON body such as `{"status":"ACCEPTED"}`. Restaurants advance orders through `ACCEPTED` and `READY`; the assigned rider advances them through `PICKED_UP` and `DELIVERED`. Customers may cancel while `PLACED`; the order's restaurant or an admin may cancel before pickup. The API rejects illegal transitions and refuses `ACCEPTED` until payment is marked `SUCCEEDED`.
+Payment: sign the exact raw JSON `{"id":"unique-event-id","type":"payment.succeeded","data":{"order_id":"ORDER_UUID","amount":500}}` with HMAC-SHA256 over `<unix seconds>.<raw body>`. Header: `X-Signature: t=SECONDS,v1=HEX`. Invalid/expired signatures and conflicting event replays are rejected; an identical signed retry is acknowledged without applying payment twice. Amount must equal total.
 
-## Current implementation scope
+### Evaluation hook and rider offers
 
-Order creation and the signed payment-success webhook are implemented. Riders can update their own location with `POST /api/riders/:id/location` using a rider JWT and a `{ "latitude": ..., "longitude": ... }` body. Online freshness expires after 60 seconds; coordinates are stored in Redis GEO and are not persisted as transactional order data.
+Enable `ENABLE_EVAL_HOOKS=true` only on a disposable evaluation environment. In production also specify `DEPLOYMENT_PROFILE=evaluation`, an independent random JWT secret (32+ characters), and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. In standard production the hook cannot be enabled. Evaluation endpoints are rate-limited and **must not share a production database**.
 
-When a restaurant moves an order to `READY`, the same PostgreSQL transaction records a dispatch outbox row. PostgreSQL is the durable dispatch queue: the worker polls due rows and creates rider offers directly, using row locks and a one-pending-offer constraint to make repeated polling safe. Orders without eligible riders or pickup coordinates are retried after a delay. The unused Redis Stream relay was removed so there is no unconsumed second queue.
+```json
+{"riders":100,"restaurants":10,"customers":20,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}
+```
 
-Restaurants must set their pickup point with `PUT /api/restaurants/:id/location`. Dispatch offers go to one eligible online rider at a time, nearest-first, starting within 2 km and widening up to 20 km after no response or no available rider. Each offer expires after 30 seconds. Riders can view offers with `GET /api/riders/:id/offers`, accept with `POST /api/riders/:id/offers/:offerId/accept`, or decline with the corresponding `/decline` route. Acceptance is transactional and rechecks rider capacity.
+Returns `riders:[{id,token,capacity}], restaurants:[{id,token}], customers:[{id,token}]`. Actors have one-hour tokens; one valid menu item per restaurant and pickup/rider coordinates are seeded.
 
-The test actor hook `POST /api/eval/actors` is disabled by default. Set `ENABLE_EVAL_HOOKS=true` only in a non-production environment to enable it. It creates rider, restaurant, and customer actors, returns role JWTs, and seeds riders at the requested `near` coordinates. Production startup rejects this setting.
+Send rider locations every five seconds with `{"lat":12.97,"lng":77.59}` (also accepts latitude/longitude). GET offers returns `{"offers":[{"offer_id":"UUID","order_id":"UUID",...}]}`. Accept using that `offer_id`. Retry successful accepts safely; a late or unavailable offer returns 409.
 
-Live order tracking and a route-based approximate ETA are implemented.
+### Live tracking
 
-Customers can retrieve a tracking snapshot with `GET /api/orders/:id/tracking` or subscribe to server-sent events at `GET /api/orders/:id/tracking/events`. The stream sends a complete tracking snapshot when the order status, rider assignment, or rider location changes. Configure `ROUTING_BASE_URL` with a private OSRM-compatible routing service to estimate route duration: while `READY`, ETA includes rider-to-restaurant and restaurant-to-customer legs; while `PICKED_UP`, it uses rider-to-customer. The response includes `eta_status` and an `eta_breakdown`; `eta_minutes` is `null` with an explicit status when coordinates, a fresh rider location, or a route are unavailable. No public routing provider is configured by default, so precise rider and customer locations are not sent to a third party. This is a route-duration baseline, not the traffic-, preparation-, and supply-aware predictive model used by large delivery platforms.
+```sh
+curl -N -H "Authorization: Bearer CUSTOMER_TOKEN" http://localhost:3000/api/orders/ORDER_UUID/track
+```
 
-The payment webhook expects a timestamped `X-Signature` and signs the exact raw request body. Its `amount` is in cents, must equal the order total, and event IDs are persisted for idempotent retries.
+The stream emits `event: tracking` with a JSON snapshot containing order status, assigned rider ID, latest coordinates, ETA, ETA status/breakdown, and observation timestamp. It closes on terminal order states. Reconnect for a current snapshot. The legacy `/tracking/events` path is retained. Browser consumers should use a streaming fetch with a Bearer header (native EventSource does not support custom headers).
+
+### Grounded support
+
+`POST /api/support/ask` body:
+
+```json
+{"order_id":"ORDER_UUID","question":"Why is my order late?"}
+```
+
+The support service authorizes order ownership before choosing a read-only tool (`get_order_status` or `get_delay_reason`). Set `SUPPORT_API_KEY` for OpenAI function calling and optionally `SUPPORT_MODEL` (default `gpt-5-mini`). The model selects intent only; it receives no order records, tokens or coordinates. The server executes the authorized tool and deterministically formats the answer from the result, preventing invented status/ETA. Without credentials or on provider failure, a local intent selector invokes the same tools; `mode` indicates model/local. Delay classification reports observed stages and operational thresholds, not speculative causes or promised delivery times.
+
+## Simulator and CI
+
+With local disposable PostgreSQL/Redis and evaluation hooks enabled:
+
+```sh
+npm run simulate
+# CI workload: SIM_ORDERS=300 SIM_RIDERS=100 npm run simulate
+```
+
+Defaults to 200 orders and 100 moving riders; creates actual HTTP orders, signs mock payments, advances statuses, polls/accepts offers, and completes deliveries to release capacity. Checks pending capacity, duplicate acceptance, delivery count and persistent accepted-offer uniqueness, reports p95 dispatch time and cleans up data. This is a synthetic workload, not real-city latency evidence. The existing `npm run loadtest` measures order creation only.
+
+GitHub Actions runs compile, fresh migrations, tests and the 300-order scenario. The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
+
+## Deployment
+
+Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, private JWT secret, and webhook secret. Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. Live deployment requires hosting credentials and a separate environment; this repository does not provision them.
+
+## Scope and trade-offs
+
+Capacity-aware concurrent delivery and endpoint rate limits are included. No claim is made of route-optimal batching, surge prediction, production payment settlement/refunds, or a 50,000-order/day production SLA without real infrastructure and endurance measurements.
