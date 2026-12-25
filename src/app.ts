@@ -96,6 +96,7 @@ export async function buildApp(options: { logger?: boolean } = {}) {
 
     app.get("/ready", { schema: { tags: ["Health"] } }, async (_request, reply) => {
         try {
+            if (!redisClient.isReady) throw new Error("Redis is not ready");
             await Promise.all([pool.query("SELECT 1"), redisClient.ping()]);
             return { status: "ready" };
         } catch {

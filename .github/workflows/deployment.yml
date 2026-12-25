@@ -48,6 +48,10 @@ jobs:
             -f - < scripts/remote-audit.sql > /tmp/tomato-remote-audit.json
           cat /tmp/tomato-remote-audit.json
           node -e 'const a = require("/tmp/tomato-remote-audit.json"); if (!a.audit_passed) process.exit(1)'
+      - name: Recover from API crash and dependency outages
+        env:
+          CONFIRM_RECOVERY_TEST: "true"
+        run: NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run test:recovery
       - name: Container logs on failure
         if: failure()
         run: docker compose -f compose.azure.yaml -p tomato-ci logs --tail=150

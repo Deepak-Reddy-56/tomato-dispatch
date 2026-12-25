@@ -2,7 +2,9 @@ import { createClient } from "redis";
 import type { FastifyInstance } from "fastify";
 import { env } from "./env.js";
 
-export const redisClient = createClient({ url: env.REDIS_URL });
+// Do not queue writes/pings indefinitely while Redis is disconnected.
+// Dispatch transactions fail closed and retry the durable PostgreSQL job.
+export const redisClient = createClient({ url: env.REDIS_URL, disableOfflineQueue: true });
 
 export async function connectRedis(app: FastifyInstance): Promise<void> {
   redisClient.on("error", (error) => {

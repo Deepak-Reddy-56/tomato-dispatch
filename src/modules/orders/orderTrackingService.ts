@@ -186,22 +186,22 @@ export async function getTrackingSnapshot(
   const order = await findTrackingOrder(orderId, actor);
   let riderLocation: TrackingSnapshot["rider_location"] = null;
 
-  if (
-    (order.status === "READY" || order.status === "PICKED_UP") &&
-    order.assigned_rider_id &&
-    (await redisClient.exists(
-      `${RIDER_ONLINE_PREFIX}${order.assigned_rider_id}`,
-    )) === 1
-  ) {
-    const [position] = await redisClient.geoPos(
-      RIDER_LOCATIONS_KEY,
-      order.assigned_rider_id,
-    );
-    if (position) {
-      riderLocation = {
-        latitude: Number(position.latitude),
-        longitude: Number(position.longitude),
-      };
+  if ((order.status === "READY" || order.status === "PICKED_UP") && order.assigned_rider_id) {
+    try {
+      if ((await redisClient.exists(`${RIDER_ONLINE_PREFIX}${order.assigned_rider_id}`)) === 1) {
+        const [position] = await redisClient.geoPos(RIDER_LOCATIONS_KEY, order.assigned_rider_id);
+        if (position) {
+          riderLocation = {
+            latitude: Number(position.latitude),
+            longitude: Number(position.longitude),
+          };
+        }
+      }
+    } catch (error) {
+      // A missing location must never conceal the authoritative order state
+      // or invent a rider position/ETA during a Redis outage.
+      logger?.warn({ orderId, errorName: error instanceof Error ? error.name : "Unknown" },
+        "Rider location unavailable");
     }
   }
 
