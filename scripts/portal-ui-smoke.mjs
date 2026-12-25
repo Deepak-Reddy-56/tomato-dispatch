@@ -50,6 +50,11 @@ execFileSync(
     stdio: ["pipe", "ignore", "inherit"],
   },
 );
+const adminEnrollment = JSON.parse(execFileSync("docker", [
+  "compose", "-f", "compose.azure.yaml", "-p", "tomato-ci", "exec", "-T", "api",
+  "node", "dist/modules/accounts/enrollmentCli.js",
+], { input: JSON.stringify({ email: emails.admin, mode: "enroll" }), encoding: "utf8", stdio: ["pipe","pipe","inherit"] }));
+const enrollments = { admin: adminEnrollment.enrollment_code };
 const browser = await chromium.launch({ headless: true });
 const errors = [];
 async function createPage(opts = {}) {
@@ -62,11 +67,27 @@ async function createPage(opts = {}) {
   page.on("pageerror", (error) => errors.push(error.message));
   return page;
 }
-async function login(page, role) {
+async function virtualAuthenticator(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+}
+async function login(page, role, enroll = true) {
+  if (enroll) await virtualAuthenticator(page);
   await page.goto(base.href + "app/login");
   await page.getByLabel("Email", { exact: true }).fill(emails[role]);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in →" }).click();
+  if (enroll) {
+    await page.getByLabel("Enrollment code").fill(enrollments[role]);
+    assert.ok(!(await page.context().cookies()).some(cookie => cookie.name === "__Host-tomato_session"));
+    await page.getByRole("button", { name: "Create passkey" }).click();
+  } else {
+    await page.getByRole("button", { name: "Verify passkey" }).click();
+  }
   await page.waitForURL("**/app/" + role, { timeout: 20000 });
 }
 async function noOverflow(page, width) {
@@ -96,7 +117,13 @@ try {
     await admin
       .getByText("was provisioned as " + role + ".", { exact: false })
       .waitFor({ timeout: 20000 });
+    enrollments[role] = await admin.getByLabel("One-time enrollment code").inputValue();
+    assert.equal(enrollments[role].length, 43);
+    await admin.getByRole("button", {name:"Hide code"}).click();
   }
+  await admin.getByRole("button", {name:"Sign out",exact:true}).click();
+  await admin.waitForURL("**/app/login");
+  await login(admin, "admin", false);
   await noOverflow(admin, 390);
   // A reload restores the real refresh session, and a foreign role URL is
   // redirected to the server-verified role.
@@ -144,6 +171,7 @@ try {
   await customer.getByLabel("Name", { exact: true }).fill("Test customer");
   await customer.getByLabel("Email", { exact: true }).fill(emails.customer);
   await customer.getByLabel("Password", { exact: true }).fill(password);
+  await customer.getByLabel("I confirm I am 18 years of age or older.").check();
   await customer
     .getByRole("button", { name: "Create customer account" })
     .click();
@@ -184,7 +212,7 @@ try {
     .waitFor({ timeout: 20000 });
   await noOverflow(customer, 390);
   await rider.getByRole("button", { name: "Stop sharing" }).click();
-  await customer.getByRole("button", { name: "Sign out" }).click();
+  await customer.getByRole("button", { name: "Sign out", exact: true }).click();
   await customer.waitForURL("**/app/login");
   assert.ok(!(await customer.context().cookies()).some(cookie => cookie.name === "__Host-tomato_session"));
   await customer.goto(base.href + "app/customer");

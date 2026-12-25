@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { request } from "./api";
+import { request, type MfaChallenge } from "./api";
 import { useAuth } from "./auth";
 import { Brand, ErrorText } from "./components";
 
 export function Login() {
-  const { account, signIn, checking, initialError } = useAuth();
+  const { account, signIn, completeMfa, checking, initialError } = useAuth();
   const navigate = useNavigate();
   const config = useQuery({
     queryKey: ["signup-config"],
@@ -15,13 +15,29 @@ export function Login() {
   const [register, setRegister] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<unknown>(null);
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
+  async function verify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!challenge) return;
+    setBusy(true);
+    setError(null);
+    const code = String(new FormData(event.currentTarget).get("code") ?? "");
+    try {
+      const next = await completeMfa(challenge, code);
+      navigate("/" + next.role, { replace: true });
+    } catch {
+      setChallenge(null);
+      setError(new Error("Passkey verification did not complete. Sign in again."));
+    } finally { setBusy(false); }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const values = Object.fromEntries(new FormData(event.currentTarget));
+    const { age_confirmed, ...values } = Object.fromEntries(new FormData(event.currentTarget));
     try {
-      const next = await signIn(values, register);
+      const next = await signIn(register ? { ...values, age_confirmed: age_confirmed === "on" } : values, register);
+      if ("mfa_required" in next) { setChallenge(next); return; }
       navigate("/" + next.role, { replace: true });
     } catch (err) {
       setError(err);
@@ -57,13 +73,20 @@ export function Login() {
             <span>Doorstep</span>
           </div>
         </div>
-        <a href="/">Evaluation control room ↗</a>
       </section>
       <section className="login-content">
         <div className="login-form">
           <Brand />
           <p className="eyebrow">YOUR TOMATO ACCOUNT</p>
-          <h1>{register ? "Create your account" : "Welcome back."}</h1>
+          <h1>{challenge ? (challenge.mode === "enroll" ? "Set up your passkey" : "Verify your passkey") : register ? "Create your account" : "Welcome back."}</h1>
+          {challenge ? (
+            <form className="form" onSubmit={verify}>
+              <p>{challenge.mode === "enroll" ? "Enter the one-time enrollment code issued privately by your administrator, then create a passkey." : "Use your device or security key to verify your identity."}</p>
+              {challenge.mode === "enroll" && <label>Enrollment code<input name="code" type="password" required minLength={43} maxLength={43} autoComplete="off" /></label>}
+              <button className="primary" disabled={busy}>{busy ? "Waiting for verification…" : challenge.mode === "enroll" ? "Create passkey" : "Verify passkey"}</button>
+              <button type="button" className="link" disabled={busy} onClick={() => { setChallenge(null); setError(null); }}>Back to sign in</button>
+            </form>
+          ) : <>
           <p>
             {register
               ? "Create a customer account."
@@ -106,6 +129,7 @@ export function Login() {
                 }
               />
             </label>
+            {register && <label className="age-confirmation"><input type="checkbox" name="age_confirmed" required /> I confirm I am 18 years of age or older.</label>}
             <ErrorText error={error ?? initialError} />
             <button className="primary" disabled={busy}>
               {busy
@@ -128,10 +152,7 @@ export function Login() {
                 : "New customer? Create an account"}
             </button>
           )}
-          <p className="muted small">
-            Restaurant and rider accounts are created by an administrator. Never
-            reuse a real password in an evaluation environment.
-          </p>
+          </>}
         </div>
       </section>
     </main>

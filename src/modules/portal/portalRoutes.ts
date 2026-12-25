@@ -4,6 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { z } from "zod";
 import { pool } from "../../config/database.js";
 import { env } from "../../config/env.js";
+import { requireApplicationSession } from "../accounts/sessionService.js";
 import { accountForActor } from "../accounts/accountService.js";
 import { Errors, AppError } from "../../utils/errors.js";
 import { limitRequests } from "../../plugins/rateLimit.js";
@@ -104,6 +105,7 @@ export async function registerPortalRoutes(app: FastifyInstance) {
     "/api/portal/restaurants",
     { preHandler: app.requireRole("customer"), schema: tag },
     async (request) => {
+      requireApplicationSession(request.user);
       await accountForActor(request.user.sub, "customer");
       const { limit, after } = page.parse(request.query);
       const { rows } = await pool.query(
@@ -125,6 +127,7 @@ export async function registerPortalRoutes(app: FastifyInstance) {
     "/api/portal/orders",
     { preHandler: app.authenticate, schema: tag },
     async (request) => {
+      requireApplicationSession(request.user);
       const account = await accountForActor(
         request.user.sub,
         request.user.role,
@@ -162,6 +165,7 @@ export async function registerPortalRoutes(app: FastifyInstance) {
     "/api/portal/admin/summary",
     { preHandler: app.requireRole("admin"), schema: tag },
     async (request) => {
+      requireApplicationSession(request.user);
       await accountForActor(request.user.sub, "admin");
       const [actors, orders] = await Promise.all([
         pool.query(
@@ -184,6 +188,7 @@ export async function registerPortalRoutes(app: FastifyInstance) {
       schema: tag,
     },
     async (request, reply) => {
+      requireApplicationSession(request.user);
       await accountForActor(request.user.sub, "restaurant");
       const input = menuItem.parse(request.body);
       const {
@@ -209,6 +214,7 @@ export async function registerPortalRoutes(app: FastifyInstance) {
         schema: tag,
       },
       async (request) => {
+        requireApplicationSession(request.user);
         await accountForActor(request.user.sub, "customer");
         const { id } = idSchema.parse(request.params);
         const {

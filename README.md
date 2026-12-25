@@ -108,7 +108,7 @@ flowchart LR
 
 ## API contract
 
-HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production tokens must include a valid expiry. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook. Application accounts use the separate password and rotating refresh-session system described in [the application guide](docs/application.md); the evaluator token contract is unchanged. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
+HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production tokens must include a valid expiry. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook. Application accounts use password sign-in, mandatory passkeys for privileged roles, age-attested opt-in customer registration, and revocable rotating refresh sessions described in [the application guide](docs/application.md); the evaluator token contract is unchanged. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
 
 | Method and path | Role / purpose |
 | --- | --- |

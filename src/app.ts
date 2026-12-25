@@ -1,4 +1,5 @@
 
+import { env } from "./config/env.js";
 import Fastify from "fastify";
 import fastifyRawBody from "fastify-raw-body";
 import swagger from "@fastify/swagger";
@@ -22,6 +23,7 @@ import { registerEvalRoutes } from "./modules/eval/evalRoutes.js";
 
 export async function buildApp(options: { logger?: boolean } = {}) {
     const app = Fastify({
+        trustProxy: env.TRUST_PROXY_HOPS === 1 ? (_address: string, hop: number) => hop === 0 : false,
         logger: options.logger === false ? false : { redact: ["req.headers.authorization", "req.headers.x-signature", "req.headers.cookie", "res.headers.set-cookie"] }
     });
 

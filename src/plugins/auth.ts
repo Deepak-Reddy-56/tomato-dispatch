@@ -2,11 +2,13 @@ import fastifyJwt from "@fastify/jwt";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { env } from "../config/env.js";
+import { sessionIsActive } from "../modules/accounts/sessionService.js";
 import { Errors } from "../utils/errors.js";
 
 const authUserSchema = z.object({
   sub: z.string().uuid(),
   role: z.enum(["customer", "restaurant", "rider", "admin"]),
+  sid: z.string().uuid().optional(),
   exp: z.number().int().positive().optional(),
 });
 export type UserRole = z.infer<typeof authUserSchema>["role"];
@@ -15,6 +17,7 @@ export interface AuthUser {
   sub: string; // Actor ID (user/rider/restaurant UUID)
   role: UserRole;
   exp?: number;
+  sid?: string;
 }
 
 declare module "@fastify/jwt" {
@@ -52,6 +55,7 @@ export async function registerAuth(app: FastifyInstance) {
     } catch {
       throw Errors.unauthorized("Invalid or missing Bearer token");
     }
+    if (!(await sessionIsActive(request.user))) throw Errors.unauthorized("Session expired; please sign in");
   });
 
   app.decorate("requireRole", (...roles: UserRole[]) => {

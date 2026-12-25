@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { pool, withTransaction } from "../../config/database.js";
 import type { UserRole } from "../../plugins/auth.js";
@@ -38,11 +39,12 @@ export const REFRESH_SECONDS = 7 * 24 * 60 * 60;
 export const ACCESS_SECONDS = 5 * 60;
 export const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-const newToken = () => randomBytes(32).toString("base64url");
-const accountColumns = "a.id, a.role, c.email, c.display_name";
+export const newToken = () => randomBytes(32).toString("base64url");
+export const accountColumns = "a.id, a.role, c.email, c.display_name";
 
 export async function provisionAccount(
   input: z.infer<typeof provisionSchema>,
+  options: { ageConfirmed?: boolean; enrollmentCode?: string } = {},
 ): Promise<Account> {
   const passwordHash = await hashPassword(input.password);
   const account = {
@@ -60,6 +62,13 @@ export async function provisionAccount(
       await client.query(
         "INSERT INTO account_credentials(actor_id,email,display_name,password_hash) VALUES ($1,$2,$3,$4)",
         [account.id, account.email, account.display_name, passwordHash],
+      );
+      if (options.ageConfirmed) await client.query(
+        "UPDATE account_credentials SET age_confirmed_at=now(),age_policy_version='2026-12-v1' WHERE actor_id=$1", [account.id],
+      );
+      if (options.enrollmentCode) await client.query(
+        "INSERT INTO account_enrollment(actor_id,token_hash,expires_at) VALUES ($1,$2,now()+interval '30 minutes')",
+        [account.id,digest(options.enrollmentCode)],
       );
       if (account.role === "rider") {
         await client.query(
@@ -108,62 +117,4 @@ export async function accountForActor(
   );
   if (!account) throw Errors.unauthorized("Application account required");
   return account;
-}
-
-export async function createSession(account: Account): Promise<string> {
-  const token = newToken();
-  const expiresAt = new Date(Date.now() + REFRESH_SECONDS * 1000);
-  await withTransaction(async (client) => {
-    await client.query(
-      "DELETE FROM account_sessions WHERE actor_id=$1 AND expires_at<=now()",
-      [account.id],
-    );
-    await client.query(
-      "INSERT INTO account_sessions(token_hash,actor_id,expires_at) VALUES ($1,$2,$3)",
-      [digest(token), account.id, expiresAt],
-    );
-  });
-  return token;
-}
-
-export async function rotateSession(
-  token: string,
-): Promise<{ account: Account; token: string; seconds: number }> {
-  return withTransaction(async (client) => {
-    // DELETE locks and consumes the previous token. Concurrent replay cannot
-    // issue a second refresh session. Retain the absolute expiry.
-    const {
-      rows: [session],
-    } = await client.query<{ actor_id: string; expires_at: Date }>(
-      "DELETE FROM account_sessions WHERE token_hash=$1 AND expires_at>clock_timestamp() RETURNING actor_id,expires_at",
-      [digest(token)],
-    );
-    if (!session) throw Errors.unauthorized("Session expired; please sign in");
-    const {
-      rows: [account],
-    } = await client.query<Account>(
-      `SELECT ${accountColumns} FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE a.id=$1`,
-      [session.actor_id],
-    );
-    if (!account) throw Errors.unauthorized("Session expired; please sign in");
-    const next = newToken();
-    await client.query(
-      "INSERT INTO account_sessions(token_hash,actor_id,expires_at) VALUES ($1,$2,$3)",
-      [digest(next), account.id, session.expires_at],
-    );
-    return {
-      account,
-      token: next,
-      seconds: Math.max(
-        1,
-        Math.floor((session.expires_at.getTime() - Date.now()) / 1000),
-      ),
-    };
-  });
-}
-
-export async function revokeSession(token: string): Promise<void> {
-  await pool.query("DELETE FROM account_sessions WHERE token_hash=$1", [
-    digest(token),
-  ]);
 }

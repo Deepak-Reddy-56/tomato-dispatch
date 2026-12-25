@@ -873,3 +873,6 @@ footer {
     animation: none !important;
   }
 }
+
+.form .age-confirmation { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.form .age-confirmation input { width: 18px; height: 18px; min-height: 0; flex-shrink: 0; accent-color: #d44839; }

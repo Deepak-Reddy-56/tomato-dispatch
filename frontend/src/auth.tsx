@@ -8,14 +8,17 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, json, request, type Account, type Session } from "./api";
+import { ApiError, json, request, type Account, type Session, type MfaChallenge, type EnrollmentOptions } from "./api";
+
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
 type Auth = {
   account: Account | null;
   checking: boolean;
   initialError: string | null;
-  signIn: (input: object, register?: boolean) => Promise<Account>;
-  logout: () => Promise<void>;
+  signIn: (input: object, register?: boolean) => Promise<Account | MfaChallenge>;
+  completeMfa: (challenge: MfaChallenge, code?: string) => Promise<Account>;
+  logout: (all?: boolean) => Promise<void>;
   token: () => Promise<string>;
   api: <T>(path: string, options?: RequestInit) => Promise<T>;
 };
@@ -122,25 +125,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const signIn = useCallback(
     async (input: object, register = false) => {
-      const value = await request<Session>(
+      const value = await request<Session | MfaChallenge>(
         register ? "/api/auth/register" : "/api/auth/login",
         json(input),
       );
+      if ("mfa_required" in value) return value;
       client.clear();
       setInitialError(null);
       return save(value).account;
     },
     [client, save],
   );
-  const logout = useCallback(async () => {
+  const completeMfa = useCallback(async (challenge: MfaChallenge, code?: string) => {
+    let ticket = challenge.ticket;
+    let response;
+    if (challenge.mode === "enroll") {
+      const enrollment = await request<EnrollmentOptions>("/api/auth/mfa/enroll", json({ ticket, code }));
+      ticket = enrollment.ticket;
+      response = await startRegistration({ optionsJSON: enrollment.options });
+    } else {
+      response = await startAuthentication({ optionsJSON: challenge.options });
+    }
+    const value = await request<Session>("/api/auth/mfa/verify", json({ ticket, response }));
+    client.clear();
+    setInitialError(null);
+    return save(value).account;
+  }, [client, save]);
+  const logout = useCallback(async (all = false) => {
     if (refreshing.current) await refreshing.current.catch(() => {});
-    await request("/api/auth/logout", json({}));
+    if (all) await api("/api/auth/logout-all", json({}));
+    else await request("/api/auth/logout", json({}));
     clear();
     setInitialError(null);
-  }, [clear]);
+  }, [clear, api]);
   return (
     <Context.Provider
-      value={{ account, checking, initialError, api, token, signIn, logout }}
+      value={{ account, checking, initialError, api, token, signIn, completeMfa, logout }}
     >
       {children}
     </Context.Provider>

@@ -6,19 +6,18 @@ import { limitRequests } from "../../plugins/rateLimit.js";
 import { AppError, Errors } from "../../utils/errors.js";
 import {
   ACCESS_SECONDS,
-  REFRESH_SECONDS,
   accountForActor,
   authenticateCredentials,
-  createSession,
   credentialsSchema,
   digest,
   identitySchema,
   provisionAccount,
   provisionSchema,
-  revokeSession,
-  rotateSession,
-  type Account,
+  newToken,
 } from "./accountService.js";
+
+import { createSession, revokeSession, revokeAllSessions, rotateSession, requireApplicationSession, type Session } from "./sessionService.js";
+import { beginPasskey, beginEnrollment, finishPasskey, ticketSchema } from "./passkeyService.js";
 
 const cookieName =
   env.NODE_ENV === "production" ? "__Host-tomato_session" : "tomato_session";
@@ -45,12 +44,12 @@ async function sameOrigin(request: FastifyRequest) {
   if (request.headers.origin !== env.APP_PUBLIC_ORIGIN)
     throw Errors.forbidden("Cross-origin authentication request");
 }
-async function limitEmail(email: string) {
+async function limitIdentity(scope: string, identity: string, max: number, seconds: number) {
   const count = await redisClient.eval(
     "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n",
-    { keys: ["rate:login-email:" + digest(email)], arguments: ["600"] },
+    { keys: ["rate:" + scope + ":" + digest(identity)], arguments: [String(seconds)] },
   );
-  if (Number(count) > 8)
+  if (Number(count) > max)
     throw new AppError(
       429,
       "RATE_LIMITED",
@@ -60,15 +59,13 @@ async function limitEmail(email: string) {
 function issue(
   app: FastifyInstance,
   reply: FastifyReply,
-  account: Account,
-  token: string,
-  seconds = REFRESH_SECONDS,
+  { account, token, seconds, sid }: Session,
 ) {
   reply.header("Set-Cookie", cookie(token, seconds));
   return {
     account,
     access_token: app.jwt.sign(
-      { sub: account.id, role: account.role },
+      { sub: account.id, role: account.role, sid },
       { expiresIn: `${ACCESS_SECONDS}s` },
     ),
     expires_in: ACCESS_SECONDS,
@@ -83,19 +80,19 @@ export async function registerAccountRoutes(app: FastifyInstance) {
   app.post(
     "/api/auth/register",
     {
-      preHandler: [sameOrigin, limitRequests("account-register", 15, 60)],
+      preHandler: [sameOrigin, limitRequests("account-register", 5, 600)],
       schema: tag,
       bodyLimit: 2048,
     },
     async (request, reply) => {
       if (!env.ENABLE_CUSTOMER_SIGNUP)
         throw Errors.forbidden("Customer registration is disabled");
-      const input = identitySchema.parse(request.body);
-      await limitEmail(input.email);
-      const account = await provisionAccount({ ...input, role: "customer" });
-      const token = await createSession(account);
+      const { age_confirmed: _, ...input } = identitySchema.extend({ age_confirmed: z.literal(true) }).parse(request.body);
+      await limitIdentity("register-global", "all", 60, 60);
+      await limitIdentity("register-email", input.email, 3, 3600);
+      const account = await provisionAccount({ ...input, role: "customer" }, { ageConfirmed: true });
       reply.code(201);
-      return issue(app, reply, account, token);
+      return issue(app, reply, await createSession(account));
     },
   );
   app.post(
@@ -107,14 +104,25 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       const input = credentialsSchema.parse(request.body);
-      await limitEmail(input.email);
+      await limitIdentity("login-email", input.email, 8, 600);
+      await limitIdentity("login-global", "all", 120, 60);
       const account = await authenticateCredentials(
         input.email,
         input.password,
       );
-      return issue(app, reply, account, await createSession(account));
+      if (account.role !== "customer") return beginPasskey(account);
+      return issue(app, reply, await createSession(account));
     },
   );
+  const mfaOptions = { preHandler: [sameOrigin, limitRequests("account-mfa", 30, 60)], schema: tag, bodyLimit: 32768 };
+  app.post("/api/auth/mfa/enroll", mfaOptions, async request => {
+    const { ticket, code } = z.object({ ticket: ticketSchema, code: ticketSchema }).strict().parse(request.body);
+    return beginEnrollment(ticket, code);
+  });
+  app.post("/api/auth/mfa/verify", mfaOptions, async (request, reply) => {
+    const { ticket, response } = z.object({ ticket: ticketSchema, response: z.object({ id: z.string().min(1).max(2048) }).passthrough() }).strict().parse(request.body);
+    return issue(app, reply, await finishPasskey(ticket, response));
+  });
   app.post(
     "/api/auth/refresh",
     {
@@ -126,7 +134,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
       const token = readSession(request);
       if (!token) throw Errors.unauthorized("Session expired; please sign in");
       const result = await rotateSession(token);
-      return issue(app, reply, result.account, result.token, result.seconds);
+      return issue(app, reply, result);
     },
   );
   app.post(
@@ -138,10 +146,15 @@ export async function registerAccountRoutes(app: FastifyInstance) {
       return reply.header("Set-Cookie", cookie("", 0)).code(204).send();
     },
   );
+  app.post("/api/auth/logout-all", { preHandler: [sameOrigin, app.authenticate], schema: bearer }, async (request, reply) => {
+    requireApplicationSession(request.user);
+    await revokeAllSessions(request.user.sub);
+    return reply.header("Set-Cookie", cookie("", 0)).code(204).send();
+  });
   app.get(
     "/api/auth/me",
     { preHandler: app.authenticate, schema: bearer },
-    (request) => accountForActor(request.user.sub, request.user.role),
+    (request) => { requireApplicationSession(request.user); return accountForActor(request.user.sub, request.user.role); },
   );
   app.post(
     "/api/accounts",
@@ -154,12 +167,15 @@ export async function registerAccountRoutes(app: FastifyInstance) {
       bodyLimit: 2048,
     },
     async (request, reply) => {
+      requireApplicationSession(request.user);
       await accountForActor(request.user.sub, "admin");
       // Admin accounts can only be provisioned from an operator-controlled CLI.
       const input = provisionSchema
         .extend({ role: z.enum(["restaurant", "rider"]) })
         .parse(request.body);
-      return reply.code(201).send(await provisionAccount(input));
+      const enrollment_code = newToken();
+      const account = await provisionAccount(input, { enrollmentCode: enrollment_code });
+      return reply.code(201).send({ ...account, enrollment_code, enrollment_expires_in: 1800 });
     },
   );
 }

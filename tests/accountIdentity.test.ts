@@ -15,6 +15,8 @@ const { pool } = await import("../src/config/database.js");
 const { provisionAccount } = await import(
   "../src/modules/accounts/accountService.js"
 );
+const { createSession } = await import("../src/modules/accounts/sessionService.js");
+const { issueEnrollment } = await import("../src/modules/accounts/passkeyService.js");
 const { hashPassword, verifyPassword } = await import(
   "../src/modules/accounts/password.js"
 );
@@ -94,46 +96,29 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
   );
   const logged = await login(admin.email);
   assert.equal(logged.statusCode, 200, logged.body);
-  const adminToken = logged.json().access_token as string;
-  const initial = String(logged.headers["set-cookie"]);
-  assert.match(initial, /HttpOnly/i);
-  assert.match(initial, /SameSite=Strict/i);
+  assert.equal(logged.json().mode, "enroll");
+  assert.equal(logged.json().access_token, undefined);
+  assert.equal(logged.headers["set-cookie"], undefined);
   assert.equal(logged.headers["cache-control"], "no-store");
-  assert.equal(logged.json().account.role, "admin");
-  assert.equal(logged.json().expires_in, 300);
-  assert.equal(logged.json().account.password_hash, undefined);
-  const jwt = app.jwt.decode(adminToken) as { iat: number; exp: number };
-  assert.equal(jwt.exp - jwt.iat, 300);
-  const refresh = await send("/api/auth/refresh", {}, undefined, {
-    cookie: initial.split(";")[0],
-  });
-  assert.equal(refresh.statusCode, 200, refresh.body);
-  const renewed = String(refresh.headers["set-cookie"]).split(";")[0];
-  assert.notEqual(renewed, initial.split(";")[0]);
-  assert.equal(
-    (
-      await send("/api/auth/refresh", {}, undefined, {
-        cookie: initial.split(";")[0],
-      })
-    ).statusCode,
-    401,
-  );
-  assert.equal(
-    (await send("/api/auth/logout", {}, undefined, { cookie: renewed }))
-      .statusCode,
-    204,
-  );
-  assert.equal(
-    (await send("/api/auth/refresh", {}, undefined, { cookie: renewed }))
-      .statusCode,
-    401,
-  );
+  const code = await issueEnrollment(admin.email, false);
+  const enroll = await send("/api/auth/mfa/enroll", { ticket: logged.json().ticket, code: code.enrollment_code });
+  assert.equal(enroll.statusCode, 401, "operator reissue invalidates old login tickets");
+  const fresh = await login(admin.email);
+  const options = await send("/api/auth/mfa/enroll", { ticket: fresh.json().ticket, code: code.enrollment_code });
+  assert.equal(options.statusCode, 200, options.body);
+  const invalid = await send("/api/auth/mfa/verify", { ticket: options.json().ticket, response: { id: "fake" } });
+  assert.equal(invalid.statusCode, 401);
+  assert.equal((await send("/api/auth/mfa/verify", { ticket: options.json().ticket, response: { id: "fake" } })).statusCode, 401);
+  // Fixture session for authorization tests only. Actual WebAuthn registration
+  // and assertion are exercised by the isolated HTTPS Playwright smoke.
+  const adminSession = await createSession(admin);
+  const adminToken = app.jwt.sign({ sub: admin.id, role: admin.role, sid: adminSession.sid }, { expiresIn: "5m" });
 
   const register = async (name: string) => {
     const result = await send("/api/auth/register", {
       display_name: name,
       email: name + "-" + suffix + "@example.test",
-      password,
+      password, age_confirmed: true,
     });
     assert.equal(result.statusCode, 201, result.body);
     actors.push(result.json().account.id);
@@ -145,13 +130,42 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
         display_name: "bad",
         email: "bad-" + suffix + "@example.test",
         password,
-        role: "admin",
+        role: "admin", age_confirmed: true,
       })
     ).statusCode,
     400,
   );
+  assert.equal((await send("/api/auth/register", { display_name: "Underage", email: "underage-"+suffix+"@example.test", password, age_confirmed: false })).statusCode, 400);
   const customer = await register("customer"),
     other = await register("other");
+  assert.ok((await pool.query("SELECT age_confirmed_at FROM account_credentials WHERE actor_id=$1", [customer.account.id])).rows[0].age_confirmed_at);
+  const loggedCustomer = await login(customer.account.email);
+  const initial = String(loggedCustomer.headers["set-cookie"]);
+  assert.match(initial, /HttpOnly/i);
+  assert.match(initial, /SameSite=Strict/i);
+  assert.equal(loggedCustomer.json().expires_in, 300);
+  const oldCookie = initial.split(";")[0];
+  const refresh = await send("/api/auth/refresh", {}, undefined, { cookie: oldCookie });
+  assert.equal(refresh.statusCode, 200, refresh.body);
+  const renewed = String(refresh.headers["set-cookie"]).split(";")[0];
+  assert.notEqual(renewed, oldCookie);
+  assert.equal((await send("/api/auth/refresh", {}, undefined, { cookie: oldCookie })).statusCode, 401);
+  const me = (token: string) => app.inject({ url: "/api/auth/me", headers: { authorization: "Bearer " + token } });
+  assert.equal((await me(refresh.json().access_token)).statusCode, 401);
+  assert.equal((await send("/api/auth/refresh", {}, undefined, { cookie: renewed })).statusCode, 401);
+  assert.equal((await me(customer.access_token)).statusCode, 200, "unrelated family stays active");
+  const logout = await login(customer.account.email);
+  assert.equal((await send("/api/auth/logout", {}, undefined, { cookie: String(logout.headers["set-cookie"]).split(";")[0] })).statusCode, 204);
+  assert.equal((await me(logout.json().access_token)).statusCode, 401);
+  const race = await login(other.account.email);
+  const raceCookie = String(race.headers["set-cookie"]).split(";")[0];
+  const results = await Promise.all([0,1].map(() => send("/api/auth/refresh", {}, undefined, { cookie: raceCookie })));
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [200,401]);
+  assert.equal((await me(results.find(r => r.statusCode === 200)!.json().access_token)).statusCode, 401);
+  const missingAge = await send("/api/auth/register", { display_name: "Missing age", email: "missing-age-"+suffix+"@example.test", password });
+  assert.equal(missingAge.statusCode, 400);
+  const limited = await send("/api/auth/register", { display_name: "Limited", email: "limited-"+suffix+"@example.test", password, age_confirmed: true }, undefined, { "x-forwarded-for": "198.51.100.5" });
+  assert.equal(limited.statusCode, 429);
   const partner = {
     display_name: "Kitchen",
     email: "kitchen-" + suffix + "@example.test",
@@ -193,7 +207,11 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
     ).rows[0].capacity,
     2,
   );
-  const restaurantToken = (await login(restaurant.email)).json().access_token;
+  const partnerLogin = await login(restaurant.email);
+  assert.equal(partnerLogin.json().mode, "enroll");
+  assert.equal(partnerLogin.json().access_token, undefined);
+  const restaurantSession = await createSession(restaurant);
+  const restaurantToken = app.jwt.sign({ sub: restaurant.id, role: "restaurant", sid: restaurantSession.sid }, { expiresIn: "5m" });
   assert.equal(
     (
       await app.inject({
@@ -285,4 +303,9 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
     ).statusCode,
     401,
   );
+  const device = await login(customer.account.email);
+  assert.equal((await send("/api/auth/logout-all", {}, device.json().access_token)).statusCode, 204);
+  assert.equal((await me(customer.access_token)).statusCode, 401);
+  assert.equal((await me(device.json().access_token)).statusCode, 401);
+  assert.equal((await me(other.access_token)).statusCode, 200);
 });

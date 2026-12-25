@@ -1,3 +1,4 @@
+import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 export type Role = "customer" | "restaurant" | "rider" | "admin";
 export type Account = {
   id: string;
@@ -10,6 +11,10 @@ export type Session = {
   access_token: string;
   expires_in: number;
 };
+export type MfaChallenge = { mfa_required: true; mode: "enroll"; ticket: string } | {
+  mfa_required: true; mode: "authenticate"; ticket: string; options: PublicKeyCredentialRequestOptionsJSON;
+};
+export type EnrollmentOptions = { ticket: string; options: PublicKeyCredentialCreationOptionsJSON };
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
