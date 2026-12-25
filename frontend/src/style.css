@@ -290,6 +290,8 @@ small,
   flex-direction: column;
   gap: 14px;
 }
+.session-actions { display: grid; gap: 4px; }
+.session-actions .link { text-align: center; font-size: 0.8rem; }
 .sidebar .brand {
   padding: 0 9px;
 }
@@ -775,7 +777,7 @@ footer {
     margin: 0;
     padding: 0;
   }
-  .sidebar > button {
+  .sidebar > .session-actions {
     grid-column: 2;
     grid-row: 2;
     align-self: center;

@@ -110,10 +110,12 @@ function Dashboard({ role }: { role: Role }) {
             <small>{role}</small>
           </div>
         </div>
-        <button className="secondary" onClick={() => void signOut()} disabled={busy}>
-          {busy ? "Signing out…" : "Sign out"}
-        </button>
-        <button className="link" onClick={() => void signOut(true)} disabled={busy}>Sign out all devices</button>
+        <div className="session-actions">
+          <button className="secondary" onClick={() => void signOut()} disabled={busy}>
+            {busy ? "Signing out…" : "Sign out"}
+          </button>
+          <button className="link" onClick={() => void signOut(true)} disabled={busy}>Sign out all devices</button>
+        </div>
         <ErrorText error={error} />
       </aside>
       <main id="main" tabIndex={-1} className="main">
