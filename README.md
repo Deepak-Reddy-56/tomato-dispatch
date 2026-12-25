@@ -136,7 +136,7 @@ $env:CONFIRM_EVAL_SMOKE = "true"
 npm run load:eval
 ```
 
-Defaults: 300 orders, 100 moving riders, 3 orders/s, 120-second workload deadline. Overrides: `REMOTE_ORDERS`, `REMOTE_RIDERS`, `REMOTE_RATE`. Checks client-observed duplicate/capacity invariants plus final authenticated order reads; reports READY-to-accept p95. Unlike the local benchmark, it cannot audit historical SQL capacity overlap. Synthetic deliveries complete quickly and fixtures remain in the isolated database. Do not run concurrent demo/load sessions in the same area or aim this script at production.
+Defaults: 300 orders, 100 moving riders, 3 orders/s, 120-second workload deadline. Overrides: `REMOTE_ORDERS`, `REMOTE_RIDERS`, `REMOTE_RATE`, `REMOTE_DEADLINE_SECONDS`, `REMOTE_LAT`, `REMOTE_LNG`. Checks client-observed duplicate/capacity invariants plus final authenticated order reads; reports READY-to-accept p50/p95/p99, arrival lag, throughput and bounded per-endpoint request timing samples. The generated run ID identifies the fixture orders for a separate read-only historical SQL audit. Synthetic deliveries complete quickly and fixtures remain in the isolated database. See the [public HTTPS endurance profile and exact-run SQL audit](docs/benchmark.md#public-https-endurance-profile). Do not run concurrent demo/load sessions in the same area or aim this script at production.
 
 GitHub Actions runs compile, fresh migrations, race and route compatibility tests, the 300-order scenario, a short paced benchmark, and a disposable HTTPS smoke/load test with bonus policies enabled. The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
 

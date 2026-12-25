@@ -4,46 +4,45 @@ import { createHmac, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const base = new URL(process.env.EVAL_BASE_URL ?? "http://127.0.0.1:3000");
-const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
-if (base.protocol !== "https:" && !(base.protocol === "http:" && loopback.has(base.hostname)))
-  throw new Error("EVAL_BASE_URL must be HTTPS or loopback HTTP");
-if (base.username || base.password || base.search || base.hash || base.pathname !== "/")
-  throw new Error("EVAL_BASE_URL must be an origin");
-if (!loopback.has(base.hostname) && process.env.CONFIRM_EVAL_SMOKE !== "true")
-  throw new Error("Set CONFIRM_EVAL_SMOKE=true only for your isolated evaluator deployment");
-const positive = (name, fallback, max) => {
-  const n = Number(process.env[name] ?? fallback);
-  if (!Number.isInteger(n) || n < 1 || n > max) throw new Error(`${name} must be 1..${max}`);
-  return n;
-};
-const count = positive("REMOTE_ORDERS", 300, 500);
-const riderCount = positive("REMOTE_RIDERS", 100, 150);
-const rate = positive("REMOTE_RATE", 3, 25);
-const near = { lat: 12.84, lng: 77.46 };
+import { parseRemoteConfig } from "./benchmark/remote-config.mjs";
+import { RequestMetrics, summarize } from "./benchmark/metrics.mjs";
+
+const { base, count, riderCount, rate, deadlineSeconds, runId, near } = parseRemoteConfig();
+const requestMetrics = new RequestMetrics();
+const arrivalLag = [];
 const secret = "whsec_aiopen_r2_test";
 const assigned = new Map(), placed = new Map(), delivered = new Set(), latencies = [], active = new Map();
 let stop = false, firstFailure, peak = 0, riderWork;
 const started = performance.now();
-const deadline = started + 120_000;
+const deadline = started + deadlineSeconds * 1000;
 const fail = error => { firstFailure ??= error; stop = true; };
-const checkTime = () => { if (performance.now() >= deadline) throw new Error("120-second deadline reached"); };
+const checkTime = () => { if (performance.now() >= deadline) throw new Error(`${deadlineSeconds}-second deadline reached`); };
 
 async function request(path, { method = "GET", token, body, headers = {} } = {}) {
-  const response = await fetch(new URL(path, base), {
-    method, headers: { accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
-    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000), redirect: "error",
+  // Group by endpoint template rather than by actor/order UUID; bound
+  // high-frequency timing samples using the same reservoir as local benchmarks.
+  const operation = `${method} ${path.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, ":id")}`;
+  return requestMetrics.time(operation, async () => {
+    const response = await fetch(new URL(path, base), {
+      method, headers: { accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000), redirect: "error",
+    });
+    const raw = await response.text();
+    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${raw.slice(0, 200)}`);
+    return raw ? JSON.parse(raw) : undefined;
   });
-  const raw = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${raw.slice(0, 200)}`);
-  return raw ? JSON.parse(raw) : undefined;
 }
 const status = (id, token, value) => request(`/api/orders/${id}/status`, { method: "POST", token, body: { status: value } });
 const elapsed = () => +((performance.now() - started) / 1000).toFixed(2);
 
 console.log(`Remote evaluator workload: ${count} orders, ${riderCount} riders, ${rate}/s at ${base.origin}`);
+console.log(`Run ID: ${runId} | deadline: ${deadlineSeconds}s | near: ${near.lat}, ${near.lng}`);
+const progress = setInterval(() => {
+  console.log(`[${elapsed()}s] READY submitted ${placed.size}/${count}; accepted ${assigned.size}; delivered ${delivered.size}`);
+}, 30_000);
+progress.unref();
 try {
   await request("/ready");
   const actors = await request("/api/eval/actors", { method: "POST",
@@ -94,7 +93,7 @@ try {
     const restaurant = actors.restaurants[i % actors.restaurants.length];
     const customer = actors.customers[i % actors.customers.length];
     const order = await request("/api/orders", { method: "POST", token: customer.token,
-      headers: { "Idempotency-Key": randomUUID() },
+      headers: { "Idempotency-Key": `remote-${runId}-${i}` },
       body: { restaurant_id: restaurant.id, delivery_location: { latitude: near.lat + 0.008, longitude: near.lng + 0.008 },
         items: [{ menu_item_id: menus[i % menus.length].items[0].id, quantity: 1 }] } });
     const payload = JSON.stringify({ id: randomUUID(), type: "payment.succeeded", data: { order_id: order.id, amount: order.total } });
@@ -111,10 +110,12 @@ try {
     if (wait > 0) await sleep(wait);
     while (inflight.size >= 12) await Promise.race(inflight);
     if (stop) break;
+    arrivalLag.push(Math.max(0, performance.now() - (productionStart + 1000 * i / rate)));
     const promise = create(i).catch(fail).finally(() => inflight.delete(promise));
     inflight.add(promise);
   }
   await Promise.all(inflight);
+  const producerSeconds = (performance.now() - productionStart) / 1000;
   while (!stop && delivered.size < count) {
     checkTime();
     await sleep(100);
@@ -127,6 +128,8 @@ try {
   assert.equal(assigned.size, count);
   assert.equal(delivered.size, count);
   const workSeconds = elapsed();
+  clearInterval(progress);
+  console.log(`Workload finished in ${workSeconds}s; verifying ${count} final orders via HTTPS...`);
   // Independent final HTTP reads verify the persisted status and assigned rider.
   const entries = [...placed.entries()];
   for (let i = 0; i < entries.length; i += 20) {
@@ -136,14 +139,27 @@ try {
       assert.equal(order.assigned_rider_id, assigned.get(id));
     }));
   }
-  latencies.sort((a, b) => a - b);
-  console.log(JSON.stringify({ result: "passed", orders: count, riders: riderCount, delivered: delivered.size,
+  const dispatch = summarize(latencies), lag = summarize(arrivalLag);
+  const achievedRate = count / Math.max(0.001, producerSeconds);
+  console.log(JSON.stringify({ result: "passed", run_id: runId, orders: count, riders: riderCount, delivered: delivered.size,
     assigned: assigned.size, observed_duplicate_assignments: 0, observed_capacity_violations: 0,
     observed_peak_capacity: peak, workload_seconds: workSeconds, audit_seconds: elapsed(),
-    p95_ready_to_accept_ms: Math.round(latencies[Math.ceil(latencies.length * 0.95) - 1]),
+    p95_ready_to_accept_ms: Math.round(dispatch.p95),
+    client_ready_to_accept_ms: dispatch,
+    target_arrival_rate: rate, achieved_producer_rate: +achievedRate.toFixed(2),
+    target_arrival_rate_met: achievedRate >= rate * 0.95 && lag.p95 <= 1000,
+    arrival_schedule_lag_ms: lag,
+    completed_orders_per_second: +(count / workSeconds).toFixed(2),
+    requests: requestMetrics.report(),
     audit: "final authenticated HTTP reads + client invariants; not historical SQL audit",
     retained_fixtures: true }, null, 2));
+} catch (error) {
+  console.error(JSON.stringify({ result: "failed", run_id: runId, elapsed_seconds: elapsed(),
+    ready_submitted: placed.size, assigned: assigned.size, delivered: delivered.size,
+    requests: requestMetrics.report(), retained_fixtures: true }, null, 2));
+  throw error;
 } finally {
+  clearInterval(progress);
   stop = true;
   await riderWork;
 }
