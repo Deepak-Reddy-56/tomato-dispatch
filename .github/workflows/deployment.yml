@@ -16,6 +16,8 @@ jobs:
       JWT_SECRET: ci-only-azure-evaluation-fixture-not-a-deployment-secret
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -30,6 +32,9 @@ jobs:
             fi
             sleep 2
           done
+          curl --cacert /tmp/tomato-ca.crt --fail --silent -D /tmp/tomato-headers.txt -o /dev/null https://localhost/health
+          grep -qi '^x-content-type-options: nosniff' /tmp/tomato-headers.txt
+          grep -qi '^strict-transport-security: max-age=31536000' /tmp/tomato-headers.txt
           NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run smoke:eval
           curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/ | grep -q "Dispatch control room"
           curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/demo/app.js > /tmp/tomato-demo.js

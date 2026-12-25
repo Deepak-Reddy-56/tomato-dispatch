@@ -24,6 +24,7 @@ export async function selectSupportTool(question: string): Promise<ToolSelection
   try {
     const response = await fetch(`${env.SUPPORT_API_BASE_URL.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
+      redirect: "error",
       headers: { Authorization: `Bearer ${env.SUPPORT_API_KEY}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(5000),
       body: JSON.stringify({

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 const developmentJwtSecret =
   "local-development-secret-do-not-use-in-production";
+const evaluationWebhookSecret = "whsec_aiopen_r2_test";
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
@@ -32,25 +33,33 @@ const envSchema = z.object({
 
 const parsedEnv = envSchema.parse(process.env);
 
-if (parsedEnv.NODE_ENV === "production" && !parsedEnv.JWT_SECRET) {
-  throw new Error("JWT_SECRET must be configured in production");
+const isProduction = parsedEnv.NODE_ENV === "production";
+const isEvaluation = parsedEnv.DEPLOYMENT_PROFILE === "evaluation";
+
+if (isProduction || isEvaluation) {
+  if (!parsedEnv.JWT_SECRET || parsedEnv.JWT_SECRET === developmentJwtSecret) {
+    throw new Error("A private JWT_SECRET is required for production and evaluation deployments");
+  }
 }
 
-if (parsedEnv.NODE_ENV === "production" && !parsedEnv.WEBHOOK_SECRET) {
-  throw new Error("WEBHOOK_SECRET must be configured in production");
-}
-
-if (parsedEnv.NODE_ENV === "production" && parsedEnv.ENABLE_EVAL_HOOKS
-  && parsedEnv.DEPLOYMENT_PROFILE !== "evaluation") {
-  throw new Error("Evaluation hooks require an isolated evaluation deployment");
-}
-
-if (parsedEnv.DEPLOYMENT_PROFILE === "evaluation" && !parsedEnv.JWT_SECRET) {
-  throw new Error("Evaluation deployments require a private JWT_SECRET");
+if (isProduction) {
+  if (!parsedEnv.WEBHOOK_SECRET) {
+    throw new Error("WEBHOOK_SECRET must be configured in production");
+  }
+  if (parsedEnv.ENABLE_EVAL_HOOKS && !isEvaluation) {
+    throw new Error("Evaluation hooks require an isolated evaluation deployment");
+  }
+  if (!isEvaluation && (parsedEnv.WEBHOOK_SECRET === evaluationWebhookSecret
+    || parsedEnv.WEBHOOK_SECRET.length < 32)) {
+    throw new Error("Standard production requires a private WEBHOOK_SECRET of at least 32 characters");
+  }
+  if (parsedEnv.JWT_SECRET === parsedEnv.WEBHOOK_SECRET) {
+    throw new Error("JWT_SECRET and WEBHOOK_SECRET must be independent");
+  }
 }
 
 export const env = {
   ...parsedEnv,
   JWT_SECRET: parsedEnv.JWT_SECRET ?? developmentJwtSecret,
-  WEBHOOK_SECRET: parsedEnv.WEBHOOK_SECRET ?? "whsec_aiopen_r2_test",
+  WEBHOOK_SECRET: parsedEnv.WEBHOOK_SECRET ?? evaluationWebhookSecret,
 };

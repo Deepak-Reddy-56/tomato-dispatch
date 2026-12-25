@@ -34,7 +34,7 @@ export async function registerOrderTrackingRoutes(app: FastifyInstance): Promise
       const stream = reply.raw;
       stream.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
+        "Cache-Control": "no-store, no-cache, no-transform",
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       });
@@ -59,8 +59,16 @@ export async function registerOrderTrackingRoutes(app: FastifyInstance): Promise
         if (!stream.writableEnded) stream.end();
       }
 
+      function tokenExpired() {
+        return request.user.exp !== undefined && request.user.exp * 1000 <= Date.now();
+      }
+
       function send(snapshot: Awaited<ReturnType<typeof getTrackingSnapshot>>) {
         if (closed) return;
+        if (tokenExpired()) {
+          close();
+          return;
+        }
         if (riderId !== snapshot.assigned_rider_id) {
           unlistenRider?.();
           riderId = snapshot.assigned_rider_id;
@@ -90,6 +98,10 @@ export async function registerOrderTrackingRoutes(app: FastifyInstance): Promise
         }
       }
       function refresh() {
+        if (tokenExpired()) {
+          close();
+          return;
+        }
         dirty = true;
         void drain();
       }

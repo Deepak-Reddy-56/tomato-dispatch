@@ -1,5 +1,11 @@
 # Only Caddy publishes host ports; API and stores are reachable inside Compose.
 # Caddy automatically flushes text/event-stream responses.
 {$EVAL_DOMAIN} {
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        Strict-Transport-Security "max-age=31536000"
+    }
     reverse_proxy api:3000
 }

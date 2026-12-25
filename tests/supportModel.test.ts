@@ -8,6 +8,7 @@ const { selectSupportTool } = await import("../src/modules/support/supportModel.
 it("selects an allowlisted function call from the model without sending order data", async () => {
   const fetchMock = mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(url, "https://example.invalid/openai/v1/chat/completions");
+    assert.equal(options?.redirect, "error");
     const body = JSON.parse(String(options?.body));
     assert.equal(body.tool_choice, "required");
     assert.deepEqual(body.tools.map((tool: { function: { name: string } }) => tool.function.name),

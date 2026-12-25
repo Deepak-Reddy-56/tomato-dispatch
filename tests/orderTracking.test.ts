@@ -104,6 +104,7 @@ it("authorizes tracking, estimates road-route ETA, and streams updates", async (
     headers: { authorization: `Bearer ${customerToken}` },
   });
   assert.equal(snapshotResponse.statusCode, 200);
+  assert.equal(snapshotResponse.headers["cache-control"], "no-store");
   const snapshot = snapshotResponse.json<{
     order_id: string;
     status: string;
@@ -140,6 +141,7 @@ it("authorizes tracking, estimates road-route ETA, and streams updates", async (
     { headers: { authorization: `Bearer ${customerToken}` } },
   );
   assert.equal(streamResponse.status, 200);
+  assert.match(streamResponse.headers.get("cache-control") ?? "", /no-store/);
   assert.match(streamResponse.headers.get("content-type") ?? "", /text\/event-stream/);
   const reader = streamResponse.body?.getReader();
   assert.ok(reader);

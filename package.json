@@ -1,8 +1,7 @@
 {
   "name": "tomato-dispatch",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Queue-driven food delivery dispatch, capacity-safe assignment and live order tracking",
   "scripts": {
     "test": "node --import tsx --test tests/*.test.ts",
     "loadtest": "node --import tsx scripts/load-test.mjs",
@@ -15,14 +14,13 @@
     "benchmark": "node --import tsx scripts/benchmark.mjs",
     "smoke:eval": "node scripts/remote-smoke.mjs",
     "load:eval": "node scripts/remote-load.mjs",
-    "test:recovery": "node scripts/recovery-smoke.mjs"
+    "test:recovery": "node scripts/recovery-smoke.mjs",
+    "audit:deps": "npm audit --audit-level=high"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Deepak-Reddy-56/tomato-dispatch.git"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
   "type": "module",
   "bugs": {
@@ -30,20 +28,24 @@
   },
   "homepage": "https://github.com/Deepak-Reddy-56/tomato-dispatch#readme",
   "dependencies": {
-    "@fastify/jwt": "^10.2.10",
-    "@fastify/swagger": "^9.10.0",
-    "@fastify/swagger-ui": "^6.1.5",
-    "dotenv": "^18.0.10",
-    "fastify": "^5.12.10",
-    "fastify-raw-body": "^6.0.3",
-    "pg": "^8.23.1",
-    "redis": "^6.4.0",
-    "zod": "^4.6.7"
+    "@fastify/jwt": "10.2.10",
+    "@fastify/swagger": "9.10.0",
+    "@fastify/swagger-ui": "6.1.5",
+    "dotenv": "18.0.10",
+    "fastify": "5.12.10",
+    "fastify-raw-body": "6.0.3",
+    "pg": "8.23.1",
+    "redis": "6.4.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12",
-    "@types/pg": "^8.23.1",
-    "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=24 <25"
   }
 }

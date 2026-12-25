@@ -230,7 +230,9 @@ While the test runs, use a separate VM SSH terminal to sample container resource
 sudo docker stats --no-stream
 ```
 
-Take samples at the start, middle and end. These are sampled readings, not a guaranteed peak or proof of an eight-hour SLA. Run results should be captured before making further dispatch tuning decisions. ### Measured Azure 15-minute workload (December 25, 2026)
+Take samples at the start, middle and end. These are sampled readings, not a guaranteed peak or proof of an eight-hour SLA. Run results should be captured before making further dispatch tuning decisions.
+
+### Measured Azure 15-minute workload (December 25, 2026)
 
 The public HTTPS endurance run (ID `ab15cd6c-8008-4561-8199-483be7130c2b`) completed at the requested 3 arrivals/s with 100 moving riders.
 

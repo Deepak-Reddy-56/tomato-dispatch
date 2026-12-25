@@ -73,6 +73,7 @@ async function createTestOrder(): Promise<string> {
     },
   });
   assert.equal(response.statusCode, 201);
+  assert.equal(response.headers["cache-control"], "no-store");
   return response.json<{ id: string }>().id;
 }
 
