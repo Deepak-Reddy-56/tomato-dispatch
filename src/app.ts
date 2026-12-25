@@ -23,6 +23,13 @@ export async function buildApp(options: { logger?: boolean } = {}) {
         logger: options.logger === false ? false : { redact: ["req.headers.authorization", "req.headers.x-signature"] }
     });
 
+    // Order, rider and token responses must not be stored in browser/proxy caches.
+    // SSE writes its own headers after hijacking the reply.
+    app.addHook("onSend", async (request, reply, payload) => {
+        if (request.url.startsWith("/api/")) reply.header("Cache-Control", "no-store");
+        return payload;
+    });
+
     registerErrorHandler(app);
     await registerAuth(app);
     await connectRedis(app);

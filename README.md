@@ -1,23 +1,84 @@
-# Tomato Dispatch Backend
+# Tomato Live — order dispatch and tracking backend
 
-Node.js 24 / TypeScript / Fastify, PostgreSQL 16 and Redis 7. API-first food delivery dispatch, payment verification, authenticated live tracking and grounded order support.
+[![Backend CI](https://github.com/Deepak-Reddy-56/tomato-dispatch/actions/workflows/backend.yml/badge.svg)](https://github.com/Deepak-Reddy-56/tomato-dispatch/actions/workflows/backend.yml)
+[![Azure Compose smoke](https://github.com/Deepak-Reddy-56/tomato-dispatch/actions/workflows/deployment.yml/badge.svg)](https://github.com/Deepak-Reddy-56/tomato-dispatch/actions/workflows/deployment.yml)
+
+An API-first backend for the Tomato Live engineering challenge: dispatch ready orders asynchronously, prevent duplicate assignment and rider overloading, and stream order progress with an updated ETA.
+
+**Stack:** Node.js 24 · TypeScript · Fastify · PostgreSQL 16 · Redis 7 · Docker Compose · Caddy HTTPS
+
+| Evaluation resource | Link |
+| --- | --- |
+| Live API and interactive demo | [Azure HTTPS deployment](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/) |
+| OpenAPI | [Swagger UI](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/docs) |
+| Health / dependency readiness | [Health](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/health) · [Readiness](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/ready) |
+| Evidence and operations | [Benchmarks](docs/benchmark.md) · [Recovery tests](docs/recovery.md) · [Azure deployment](docs/azure-deployment.md) · [Security review](docs/security.md) |
+
+The live instance is a disposable **evaluation** environment, not a real payment or customer system.
+
+## Results at a glance
+
+The brief specifies 50,000 orders/day; assuming eight active hours, the average is **1.736 orders/s**.
+
+| Observed synthetic workload | Completed | Elapsed | DB P95 READY → first offer | DB P95 READY → accept |
+| --- | ---: | ---: | ---: | ---: |
+| Local accelerated lifecycle, 100 orders/s | 50,000 / 50,000 | 500.80 s | 305.98 ms | 645.98 ms |
+| Public Azure HTTPS, 100 riders, 3 orders/s | 300 / 300 | 109.25 s | 283 ms | 6,508 ms |
+| Public Azure HTTPS, 100 riders, 3 orders/s | 2,700 / 2,700 | 903.14 s | 255 ms | 1,402 ms |
+
+The 2,700-order run made 127,558 HTTP requests without observed failures. Its historical SQL audit found **zero duplicate assignments, rider mismatches or capacity violations**, with peak combined rider load of two. The local 50,000-order run also passed its historical audit. See the [measurement methodology, raw local reports and exact-run Azure audit](docs/benchmark.md).
+
+These are accelerated synthetic deliveries, not real-world travel times, an eight-hour endurance test or a production SLA. The public deployment uses approximate ETA and the grounded local support fallback until authorized external routing/model services are configured.
+
+## Requirements coverage
+
+| Brief | Implementation |
+| --- | --- |
+| M1 — JWT, roles, validation | Role and ownership checks, Zod/Fastify validation, common error format |
+| M2 — order state and idempotency | Transactional status transitions, customer-scoped idempotency, server-side pricing |
+| M3 — location ingress | Redis GEO and 60-second online TTL; no PostgreSQL writes per ping |
+| M4 — async dispatch | Durable PostgreSQL outbox, nearest candidates, 30-second offers, atomic capacity reservations |
+| M5 — live tracking | Authenticated SSE, rider coordinates, refreshed route or approximate ETA |
+| M6 — signed payment | Raw-body HMAC-SHA256, timestamp check, replay protection, amount verification |
+| M7 — grounded support | Authorized read-only tools, deterministic answers, delay classification; external model mode optional and not yet enabled live |
+| G1 / G2 | Concurrency integration tests and default 200-order / 100-moving-rider simulator |
+| Bonus | Two-order route-aware batching, surge-aware dispatch and Redis-backed rate limits |
 
 ## Run locally
 
-Copy `.env.example` to `.env`, then:
+**Prerequisites:** Node.js 24, npm, Git, Docker Engine/Desktop with Compose. Run commands from the repository root on your development machine.
 
-```sh
+```bash
+git clone https://github.com/Deepak-Reddy-56/tomato-dispatch.git
+cd tomato-dispatch
+cp .env.example .env
 docker compose up -d postgres redis
 npm ci
 npm run migrate
 npm run dev
 ```
 
-Use `http://localhost:3000/docs` for OpenAPI, `/health` for liveness and `/ready` for database/Redis readiness. Run `npm run typecheck`, `npm run build` and `npm test` against **disposable local databases**. Tests create and clean their own actors/orders.
+In Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp` if needed; the other commands are the same. Copy the example only on first setup, not over a configured environment. For an interactive local demo set `ENABLE_EVAL_HOOKS=true` in your **local** `.env` before starting. Do not reuse local test credentials on a deployed service.
+
+Open [http://localhost:3000/docs](http://localhost:3000/docs) (OpenAPI), `/health` (liveness), or `/ready` (PostgreSQL/Redis readiness). The optional evaluation dashboard is at `/`.
+
+For development checks, use disposable local databases:
+
+```sh
+npm run typecheck
+npm run build
+npm run audit:deps
+npm test
+```
+
+Tests use fixtures; never point them at the live instance. To run the default simulator, enable local evaluation hooks first.
+
 
 Migrations are transactional, ordered, recorded by filename, and serialized with a PostgreSQL advisory lock. For an existing database where all migrations through 013 were applied manually, back it up and verify its schema first. Then run `npm run migrate -- --baseline-through=013_dispatch_outbox_database_polling.sql` once. This records your confirmed migration history (it does not validate old schema contents) and applies 014 onward. Never baseline a fresh or partially migrated database.
 
 ## Architecture
+
+The HTTP process and background worker are separate modules in one deployable. PostgreSQL is the durable queue and correctness boundary; Redis is the location, cache, rate-limit and invalidation layer.
 
 ```mermaid
 flowchart LR
@@ -45,7 +106,7 @@ flowchart LR
 
 ## API contract
 
-JWT in `Authorization: Bearer TOKEN` for protected endpoints. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook; production identity provisioning is external to this service. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
+HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production tokens must include a valid expiry. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook; production identity provisioning is external to this service. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
 
 | Method and path | Role / purpose |
 | --- | --- |
@@ -87,7 +148,7 @@ Payment: sign the exact raw JSON `{"id":"unique-event-id","type":"payment.succee
 
 ### Evaluation hook and rider offers
 
-Enable `ENABLE_EVAL_HOOKS=true` only on a disposable evaluation environment. In production also specify `DEPLOYMENT_PROFILE=evaluation`, an independent random JWT secret (32+ characters), and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. In standard production the hook cannot be enabled. Evaluation endpoints are rate-limited and **must not share a production database**.
+Enable `ENABLE_EVAL_HOOKS=true` only on a disposable evaluation environment. In production also specify `DEPLOYMENT_PROFILE=evaluation`, an independent random JWT secret (32+ characters), and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. In standard production the hook cannot be enabled, and the public webhook secret is rejected at startup. Evaluation endpoints are rate-limited and **must not share a production database**. See [security boundaries](docs/security.md).
 
 ```json
 {"riders":100,"restaurants":10,"customers":20,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}
@@ -103,7 +164,7 @@ Send rider locations every five seconds with `{"lat":12.97,"lng":77.59}` (also a
 curl -N -H "Authorization: Bearer CUSTOMER_TOKEN" http://localhost:3000/api/orders/ORDER_UUID/track
 ```
 
-The stream emits `event: tracking` with a JSON snapshot containing order status, assigned rider ID, latest coordinates, ETA, ETA status/breakdown, and observation timestamp. It closes on terminal order states. Reconnect for a current snapshot. The legacy `/tracking/events` path is retained. Browser consumers should use a streaming fetch with a Bearer header (native EventSource does not support custom headers).
+The stream emits `event: tracking` with a JSON snapshot containing order status, assigned rider ID, latest coordinates, ETA, ETA status/breakdown, and observation timestamp. It closes on terminal order states or when the token expires (checked before emitting each snapshot and on refresh). Reconnect for a current snapshot. The legacy `/tracking/events` path is retained. Browser consumers should use a streaming fetch with a Bearer header (native EventSource does not support custom headers).
 
 ### Grounded support
 
@@ -113,7 +174,7 @@ The stream emits `event: tracking` with a JSON snapshot containing order status,
 {"order_id":"ORDER_UUID","question":"Why is my order late?"}
 ```
 
-The support service authorizes order ownership before choosing a read-only tool (`get_order_status` or `get_delay_reason`). Set `SUPPORT_API_KEY` for model function calling and optionally `SUPPORT_MODEL` (default `gpt-5-mini`). `SUPPORT_API_BASE_URL` is an HTTPS OpenAI-compatible API base (default `https://api.openai.com/v1`); the configured provider must support chat completions with tools and bearer authorization. Never commit keys. An actual provider must be configured and validated separately. The model selects intent only; it receives no order records, tokens or coordinates. The server executes the authorized tool and deterministically formats the answer from the result, preventing invented status/ETA. Without credentials or on provider failure, a local intent selector invokes the same tools; `mode` indicates model/local. Delay classification reports observed stages and operational thresholds, not speculative causes or promised delivery times.
+The support service authorizes order ownership before choosing a read-only tool (`get_order_status` or `get_delay_reason`). Set `SUPPORT_API_KEY` for model function calling and optionally `SUPPORT_MODEL` (default `gpt-5-mini`). `SUPPORT_API_BASE_URL` is an HTTPS OpenAI-compatible API base (default `https://api.openai.com/v1`); the configured provider must support chat completions with tools and bearer authorization. Never commit keys. An actual provider must be configured and validated separately. The model selects intent only; the server does not send order records, tokens or coordinates, but the customer’s question is transmitted to the configured provider. Do not submit personal or sensitive information in the question. The server executes the authorized tool and deterministically formats the answer from the result, preventing invented status/ETA. Without credentials or on provider failure, a local intent selector invokes the same tools; `mode` indicates model/local. Delay classification reports observed stages and operational thresholds, not speculative causes or promised delivery times.
 
 ## Simulator and CI
 
@@ -138,19 +199,49 @@ npm run load:eval
 
 Defaults: 300 orders, 100 moving riders, 3 orders/s, 120-second workload deadline. Overrides: `REMOTE_ORDERS`, `REMOTE_RIDERS`, `REMOTE_RATE`, `REMOTE_DEADLINE_SECONDS`, `REMOTE_LAT`, `REMOTE_LNG`. Checks client-observed duplicate/capacity invariants plus final authenticated order reads; reports READY-to-accept p50/p95/p99, arrival lag, throughput and bounded per-endpoint request timing samples. The generated run ID identifies the fixture orders for a separate read-only historical SQL audit. Synthetic deliveries complete quickly and fixtures remain in the isolated database. See the [public HTTPS endurance profile and exact-run SQL audit](docs/benchmark.md#public-https-endurance-profile). Do not run concurrent demo/load sessions in the same area or aim this script at production.
 
-GitHub Actions runs compile, fresh migrations, race and route compatibility tests, the 300-order scenario, a short paced benchmark, and a disposable HTTPS smoke/load test with bonus policies enabled. The Compose workflow also tests abrupt API death, dependency outages, durable reoffer and actual rider TTL expiry; see [recovery and failure testing](docs/recovery.md). The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
+GitHub Actions checks forbidden tracked artifacts, known npm vulnerabilities (fails at high/critical), compile, fresh migrations, race and route compatibility tests, the 300-order scenario, a short paced benchmark, and a disposable HTTPS smoke/load test with bonus policies enabled. The Compose workflow also tests abrupt API death, dependency outages, durable reoffer and actual rider TTL expiry; see [recovery and failure testing](docs/recovery.md). The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
 
 ## Deployment
 
 For a continuously running evaluation VM with Docker Compose and automatic HTTPS, see the [Azure VM deployment guide](docs/azure-deployment.md).
 
-Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, private JWT secret, and webhook secret. Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. Live deployment requires hosting credentials and a separate environment; this repository does not provision them.
+Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, a private JWT secret (32+ characters), and an independent private webhook secret (32+ characters for standard production). Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. Deployment credentials are operator-managed. The public evaluation VM uses the isolated Azure Compose profile linked above.
 
 ## Evaluation dashboard and bonus policies
 
 The Azure Compose profile enables `ENABLE_ROUTE_BATCHING=true` and `ENABLE_SURGE_DISPATCH=true`. The normal application defaults both to false so mandatory nearest-rider behavior can be tested independently. Override either flag in the VM's private environment file and recreate the API container to roll back that policy.
 
 Open the evaluation root URL, start a demo, pay and prepare both orders, accept rider offers promptly, then drive the planned route. The browser creates synthetic actors, signs the specified mock webhook, reads the rider's actual offers and route, and subscribes to each customer's authenticated SSE stream. The route is a schematic drawn from actual API coordinates, not a road map. Dispatch time in the dashboard includes the human delay before accepting. The support panel shows the grounded tool and model/local mode. Pressure samples are live and may return empty when no work is due. Demo actor tokens live in browser memory; no private JWT/DB secret is exposed. Fixtures remain in the isolated environment. The dashboard is not present when evaluation hooks are disabled.
+
+## Repository structure
+
+| Path | Responsibility |
+| --- | --- |
+| `src/app.ts`, `src/server.ts` | API composition, worker startup and graceful shutdown |
+| `src/config/`, `src/plugins/` | Environment, database/Redis, authentication, errors and limits |
+| `src/modules/orders/`, `payments/`, `restaurants/` | Order lifecycle, payment verification, menu and pickup locations |
+| `src/modules/dispatch/`, `riders/` | Durable worker, offers, capacity, batching, surge and GEO ingestion |
+| `src/modules/support/` | Tool selection, authorized support, delay classification |
+| `src/modules/eval/`, `demo/`, `public/` | Evaluation-only actor seeding and dashboard |
+| `database/migrations/` | Ordered schema and database constraints |
+| `tests/`, `scripts/` | Unit and integration tests, simulation, benchmarks and historical audit |
+| `docs/`, `deploy/`, `.github/workflows/` | Evidence, guides, HTTPS proxy and CI |
+
+## Security and dependency hygiene
+
+- Commit the lockfile and use `npm ci` for repeatable installs; direct npm versions are pinned and Node typings match the Node 24 runtime. CI runs `npm run audit:deps` for known advisories.
+- Never commit actual environment files, Azure SSH keys, API tokens, generated reports containing credentials, dependency folders or database backups. The example environment and sanitized benchmark reports are intentionally tracked.
+- Standard production refuses public development/evaluation secrets; the isolated evaluator profile deliberately exposes the challenge's mock payment secret and synthetic actor hook.
+- Public HTTPS terminates at Caddy; PostgreSQL and Redis remain private to the Compose network. API responses are non-cacheable; JWT and signature headers are redacted from logs.
+- See the [security review](docs/security.md) for findings, dependency checks, and production limitations.
+
+## Walkthrough questions
+
+**How do you prevent double assignment?** The worker locks the order, then the rider, and reserves a capacity slot transactionally. Partial unique indexes prevent concurrent pending/accepted offers for one order. Acceptance rechecks the current order state and reservation under the same lock ordering.
+
+**What happens when a rider accepts after 30 seconds?** The database checks wall-clock expiry after locks are acquired. Expired offers cannot assign the order; a late accept gets HTTP 409, and the durable worker reoffers to an eligible rider.
+
+**How do location writes scale?** Five-second rider pings update Redis GEO, freshness TTL, last-seen index and invalidation atomically. PostgreSQL is not queried per location ping. The worker finds nearby candidates through GEO and checks authoritative availability under row locks.
 
 ## Scope and trade-offs
 

@@ -1,10 +1,30 @@
-﻿node_modules/
+# Dependencies and generated output (including a node_modules symlink).
+node_modules
 dist/
+coverage/
+*.tsbuildinfo
+*.log
+benchmark-results/
+tmp/
+
+# Local configuration and credentials.
 .env
 .env.*
 !.env.example
-coverage/
-*.log
+.envrc
+.npmrc
+.secrets/
+*.pem
+*.key
+*.pfx
+*.p12
+*.dump
+*.sql.gz
+*.bak
+*.sqlite
+*.sqlite3
+
+# Editor and OS files.
+.idea/
 .DS_Store
-# Locally generated benchmark reports (opt-in BENCH_REPORT).
-benchmark-results/
+Thumbs.db

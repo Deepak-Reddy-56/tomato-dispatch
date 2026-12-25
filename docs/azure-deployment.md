@@ -125,8 +125,7 @@ provider, configure `SUPPORT_API_KEY`, `SUPPORT_MODEL` and optionally
 Verify `mode: model` in the smoke response. No provider is provisioned by
 this stack and no secrets should be shared in chat or GitHub.
 
-Named
-volumes preserve the PostgreSQL database, Redis AOF, and TLS certificate
+Named volumes preserve the PostgreSQL database, Redis AOF, and TLS certificate
 data across normal updates; never use `down -v` on the evaluation VM.
 Use `sudo docker stats --no-stream` to check resource use and age/latency
 metrics from workload tests. The container logs are rotated to cap disk

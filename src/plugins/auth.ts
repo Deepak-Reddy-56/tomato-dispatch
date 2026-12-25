@@ -4,12 +4,17 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { env } from "../config/env.js";
 import { Errors } from "../utils/errors.js";
 
-const authUserSchema = z.object({ sub: z.string().uuid(), role: z.enum(["customer", "restaurant", "rider", "admin"]) });
+const authUserSchema = z.object({
+  sub: z.string().uuid(),
+  role: z.enum(["customer", "restaurant", "rider", "admin"]),
+  exp: z.number().int().positive().optional(),
+});
 export type UserRole = z.infer<typeof authUserSchema>["role"];
 
 export interface AuthUser {
   sub: string; // Actor ID (user/rider/restaurant UUID)
   role: UserRole;
+  exp?: number;
 }
 
 declare module "@fastify/jwt" {
@@ -31,6 +36,13 @@ declare module "fastify" {
 export async function registerAuth(app: FastifyInstance) {
   await app.register(fastifyJwt, {
     secret: env.JWT_SECRET,
+    sign: { algorithm: "HS256" },
+    verify: {
+      algorithms: ["HS256"],
+      // Production tokens must have a finite lifetime. Local tests can still
+      // issue disposable fixture tokens without expiry.
+      ...(env.NODE_ENV === "production" ? { requiredClaims: ["exp"] } : {}),
+    },
   });
 
   app.decorate("authenticate", async (request: FastifyRequest) => {
