@@ -57,6 +57,11 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Generate an independent private JWT secret}
       WEBHOOK_SECRET: whsec_aiopen_r2_test
       DISPATCH_POLL_MS: "250"
+      ENABLE_ROUTE_BATCHING: ${ENABLE_ROUTE_BATCHING:-true}
+      ENABLE_SURGE_DISPATCH: ${ENABLE_SURGE_DISPATCH:-true}
+      SUPPORT_API_KEY: ${SUPPORT_API_KEY:-}
+      SUPPORT_API_BASE_URL: ${SUPPORT_API_BASE_URL:-https://api.openai.com/v1}
+      SUPPORT_MODEL: ${SUPPORT_MODEL:-gpt-5-mini}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s

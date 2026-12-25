@@ -1,8 +1,14 @@
+import { env } from "../../config/env.js";
 import { pool, withTransaction } from "../../config/database.js";
 import { redisClient } from "../../config/redis.js";
 import { Errors } from "../../utils/errors.js";
 import type { PoolClient } from "pg";
 import { publishOrderTrackingUpdate } from "../orders/orderTrackingService.js";
+
+import { compatibleBatch, type RouteOrder } from "./routePlanner.js";
+import { riderRouteOrders, riderPosition } from "./riderRouteService.js";
+import { sampleSurge } from "./surgeService.js";
+import { orderZone, prioritizeDueOrders, surgeRadius, type DueOrder } from "./surgePolicy.js";
 
 const RIDER_LOCATIONS_KEY = "riders:locations";
 const OFFER_TTL_SECONDS = 30;
@@ -15,6 +21,8 @@ const WORKER_CONCURRENCY = 4;
 type DispatchOrder = {
   latitude: number | null;
   longitude: number | null;
+  delivery_latitude: number | null;
+  delivery_longitude: number | null;
   search_radius_km: string;
   due: boolean;
 };
@@ -101,6 +109,7 @@ async function reserveNearestRider(
   latitude: number,
   longitude: number,
   radius: number,
+  incoming: RouteOrder | null,
 ): Promise<OfferResult | null> {
   // Expand the candidate window if the closest riders are full or offline.
   // No arbitrary 100-rider cutoff can starve an otherwise dispatchable order.
@@ -119,7 +128,19 @@ async function reserveNearestRider(
       if (!rider) continue;
       if (!(await redisClient.exists(`riders:online:${id}`))) continue;
       const load = await riderLoad(client, id);
-      if (load.active + load.reserved >= rider.capacity) continue;
+      const currentLoad = load.active + load.reserved;
+      if (currentLoad >= rider.capacity) continue;
+      // With batching enabled, a rider with one existing commitment is
+      // eligible only if the two-order route saves distance and is bounded.
+      // Recheck under the existing rider lock; no new locks on other orders.
+      if (env.ENABLE_ROUTE_BATCHING && currentLoad > 0) {
+        if (currentLoad !== 1 || !incoming) continue;
+        const [position, commitments] = await Promise.all([
+          riderPosition(id), riderRouteOrders(id, true, client),
+        ]);
+        if (!position || commitments.length !== 1 || !commitments[0]
+          || !compatibleBatch(position, commitments[0], incoming)) continue;
+      }
       const result = await client.query<OfferResult>(
         // Record wall time after acquiring the rider lock. The transaction
         // start time (now()) can precede a previous reservation's release.
@@ -135,13 +156,13 @@ async function reserveNearestRider(
   }
 }
 
-async function createNextOfferForOrder(orderId: string): Promise<OfferResult | null> {
+async function createNextOfferForOrder(orderId: string, radiusFloor = 2): Promise<OfferResult | null> {
   return withTransaction(async client => {
     const locked = await lockOrder(client, orderId, true);
     if (!locked || locked.status !== "READY" || locked.assigned_rider_id) return null;
 
     const result = await client.query<DispatchOrder>(
-      `SELECT l.latitude, l.longitude, q.search_radius_km,
+      `SELECT l.latitude, l.longitude, o.delivery_latitude, o.delivery_longitude, q.search_radius_km,
               q.next_attempt_at <= clock_timestamp() AS due
        FROM dispatch_outbox q
        JOIN orders o ON o.id = q.order_id
@@ -159,7 +180,7 @@ async function createNextOfferForOrder(orderId: string): Promise<OfferResult | n
        WHERE order_id = $1 AND status = 'PENDING' AND expires_at <= clock_timestamp()`,
       [orderId],
     );
-    const radius = expired.rowCount ? nextRadius(Number(order.search_radius_km)) : Number(order.search_radius_km);
+    const radius = Math.max(radiusFloor, expired.rowCount ? nextRadius(Number(order.search_radius_km)) : Number(order.search_radius_km));
     if (!order.due && !expired.rowCount) return null;
     const pending = await client.query(
       "SELECT 1 FROM dispatch_offers WHERE order_id = $1 AND status = 'PENDING'",
@@ -167,9 +188,14 @@ async function createNextOfferForOrder(orderId: string): Promise<OfferResult | n
     );
     if (pending.rowCount) return null;
 
+    const incoming = order.latitude !== null && order.longitude !== null &&
+      order.delivery_latitude !== null && order.delivery_longitude !== null
+      ? { id: orderId, pickup: { latitude: order.latitude, longitude: order.longitude },
+          dropoff: { latitude: order.delivery_latitude, longitude: order.delivery_longitude } }
+      : null;
     const offer = order.latitude === null || order.longitude === null
       ? null
-      : await reserveNearestRider(client, orderId, order.latitude, order.longitude, radius);
+      : await reserveNearestRider(client, orderId, order.latitude, order.longitude, radius, incoming);
 
     await client.query(
       `UPDATE dispatch_outbox SET search_radius_km = $2,
@@ -186,8 +212,10 @@ export async function dispatchReadyOrder(orderId: string): Promise<boolean> {
 }
 
 export async function dispatchReadyOrders(): Promise<number> {
-  const result = await pool.query<{ order_id: string }>(
-    `SELECT q.order_id FROM dispatch_outbox q JOIN orders o ON o.id = q.order_id
+  const result = await pool.query<DueOrder>(
+    `SELECT q.order_id, q.created_at, q.next_attempt_at, l.latitude, l.longitude
+     FROM dispatch_outbox q JOIN orders o ON o.id = q.order_id
+     LEFT JOIN restaurant_locations l ON l.restaurant_id=o.restaurant_id
      WHERE o.status = 'READY' AND o.assigned_rider_id IS NULL
        AND q.dispatch_completed_at IS NULL
        AND (q.next_attempt_at <= clock_timestamp() OR EXISTS (
@@ -195,14 +223,22 @@ export async function dispatchReadyOrders(): Promise<number> {
            AND status = 'PENDING' AND expires_at <= clock_timestamp()
        ))
      ORDER BY q.next_attempt_at, q.created_at LIMIT $1`,
-    [BATCH_SIZE],
+    [env.ENABLE_SURGE_DISPATCH ? BATCH_SIZE * 2 : BATCH_SIZE],
   );
+  // A failed pressure sample should degrade to FIFO nearest dispatch,
+  // not prevent dispatch itself. The core path is unchanged.
+  let ratios = new Map<string, number>();
+  if (env.ENABLE_SURGE_DISPATCH) {
+    try { ratios = await sampleSurge(result.rows); }
+    catch (error) { console.warn("Surge sample unavailable; using nearest dispatch", { name: error instanceof Error ? error.name : "unknown" }); }
+  }
+  const jobs = (ratios.size ? prioritizeDueOrders(result.rows, ratios) : result.rows).slice(0, BATCH_SIZE);
 
   let created = 0;
   const errors: unknown[] = [];
-  for (let i = 0; i < result.rows.length; i += WORKER_CONCURRENCY) {
-    const outcomes = await Promise.allSettled(result.rows.slice(i, i + WORKER_CONCURRENCY)
-      .map(({ order_id }) => createNextOfferForOrder(order_id)));
+  for (let i = 0; i < jobs.length; i += WORKER_CONCURRENCY) {
+    const outcomes = await Promise.allSettled(jobs.slice(i, i + WORKER_CONCURRENCY)
+      .map(job => createNextOfferForOrder(job.order_id, surgeRadius(ratios.get(orderZone(job)) ?? 0))));
     for (const outcome of outcomes) {
       if (outcome.status === "rejected") errors.push(outcome.reason);
       else if (outcome.value) created++;

@@ -7,6 +7,8 @@ import type { UserRole } from "../../plugins/auth.js";
 import { Errors } from "../../utils/errors.js";
 import { getRoadRoute, type Coordinate } from "./roadRoutingClient.js";
 import { trackingChannel } from "./trackingHub.js";
+import { planAcceptedRoute, riderRouteOrders } from "../dispatch/riderRouteService.js";
+import type { RouteOrder } from "../dispatch/routePlanner.js";
 
 const RIDER_LOCATIONS_KEY = "riders:locations";
 const RIDER_ONLINE_PREFIX = "riders:online:";
@@ -120,6 +122,25 @@ async function calculateEta(
   }
   if (!riderLocation) {
     return unavailable("stale_rider_location");
+  }
+
+  // A two-order accepted route must include any intervening stop in ETA.
+  // The route is an explicitly approximate geographic plan.
+  if (env.ENABLE_ROUTE_BATCHING) {
+    const orders = await riderRouteOrders(order.assigned_rider_id);
+    if (orders.length === 2 && orders.every(o => o !== null)) {
+      const plan = planAcceptedRoute(riderLocation, orders as RouteOrder[]);
+      const dropoff = plan.stops.find(s => s.order_id === order.id && s.action === "DROPOFF");
+      const pickup = plan.stops.find(s => s.order_id === order.id && s.action === "PICKUP");
+      if (dropoff) {
+        const toSeconds = (km: number) => Math.round(km * 1.3 / 25 * 3600);
+        const pickupSeconds = pickup ? toSeconds(pickup.cumulative_km) : null;
+        const totalSeconds = toSeconds(dropoff.cumulative_km);
+        return { etaMinutes: Math.ceil(totalSeconds / 60), status: "approximate",
+          breakdown: { rider_to_pickup_seconds: pickupSeconds, pickup_handoff_seconds: null,
+            pickup_to_customer_seconds: totalSeconds - (pickupSeconds ?? 0) } };
+      }
+    }
   }
 
   const destination = { latitude: order.delivery_latitude, longitude: order.delivery_longitude };

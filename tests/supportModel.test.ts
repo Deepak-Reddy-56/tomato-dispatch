@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { it, mock } from "node:test";
 
 process.env.SUPPORT_API_KEY = "test-only-not-a-real-key";
+process.env.SUPPORT_API_BASE_URL = "https://example.invalid/openai/v1/";
 const { selectSupportTool } = await import("../src/modules/support/supportModel.js");
 
 it("selects an allowlisted function call from the model without sending order data", async () => {
-  const fetchMock = mock.method(globalThis, "fetch", async (_url, options) => {
+  const fetchMock = mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://example.invalid/openai/v1/chat/completions");
     const body = JSON.parse(String(options?.body));
     assert.equal(body.tool_choice, "required");
     assert.deepEqual(body.tools.map((tool: { function: { name: string } }) => tool.function.name),

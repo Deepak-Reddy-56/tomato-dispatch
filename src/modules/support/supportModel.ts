@@ -22,7 +22,7 @@ function localSelection(question: string): ToolSelection {
 export async function selectSupportTool(question: string): Promise<ToolSelection> {
   if (!env.SUPPORT_API_KEY) return localSelection(question);
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch(`${env.SUPPORT_API_BASE_URL.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${env.SUPPORT_API_KEY}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(5000),

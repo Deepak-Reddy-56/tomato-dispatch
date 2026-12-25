@@ -21,8 +21,11 @@ const envSchema = z.object({
     .url()
     .refine((value) => value.startsWith("http://") || value.startsWith("https://"))
     .optional(),
-  SUPPORT_API_KEY: z.string().min(1).optional(),
+  SUPPORT_API_KEY: z.preprocess(v => v === "" ? undefined : v, z.string().min(1).optional()),
+  SUPPORT_API_BASE_URL: z.string().url().refine(v => v.startsWith("https://")).default("https://api.openai.com/v1"),
   SUPPORT_MODEL: z.string().min(1).default("gpt-5-mini"),
+  ENABLE_ROUTE_BATCHING: z.string().transform(v => v === "true" || v === "1").default(false),
+  ENABLE_SURGE_DISPATCH: z.string().transform(v => v === "true" || v === "1").default(false),
   DISPATCH_POLL_MS: z.coerce.number().int().min(100).max(5000).default(250),
   ROUTING_PROFILE: z.string().regex(/^[a-z0-9_-]+$/).default("driving"),
 });

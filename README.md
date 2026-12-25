@@ -35,11 +35,13 @@ flowchart LR
 ```
 
 - **PostgreSQL is authoritative** for orders, payments, capacity reservations and offer history. A READY transition and durable dispatch-outbox insertion commit together. No dispatch work occurs inside the status HTTP request.
-- The worker polls every second with bounded parallelism. Multiple workers can discover the same job safely: order locks use `FOR UPDATE SKIP LOCKED`, and all order mutations take the order lock first.
+- The worker polls every 250 ms by default with bounded parallelism (configurable with `DISPATCH_POLL_MS`). Multiple workers can discover the same job safely: order locks use `FOR UPDATE SKIP LOCKED`, and all order mutations take the order lock first.
 - A pending offer reserves one unit of rider capacity. A rider-row lock serializes reservations and acceptance across *different* orders. Capacity is active assignments (READY or PICKED_UP) plus unexpired pending offers. Partial unique indexes enforce one pending and one accepted offer per order. Delivered/cancelled orders release capacity.
 - Nearest-first Redis GEO discovery starts at 2 km and expands to 20 km. Contended rider rows may be skipped in favor of another eligible rider. Each offer expires after 30 seconds; database wall time is rechecked after lock acquisition. Late accepts return 409, not a duplicate assignment. Declines/expiry trigger reoffer; a 60-second cooldown avoids repeatedly targeting the same rider.
 - Rider pings write only Redis: GEO, a 60-second online key, last-seen sorted set and location invalidation are updated atomically. An atomic sweep removes stale GEO members. No relational query is made per ping. Tracking refreshes from authoritative state on invalidation and every 15 seconds, so Pub/Sub loss is recoverable. One subscriber per API process, not per connection. Slow consumers are disconnected.
-- Route ETA uses a configured private OSRM-compatible router (cached); otherwise a distance-based estimate with a 1.3 detour factor and 25 km/h assumed speed is labeled `approximate`. No external routing provider is configured by default. ETA is unavailable when assignment/coordinates/freshness are missing. It is not a traffic forecast.
+- For optional route-aware batching, the worker enumerates the possible pickup-before-dropoff sequences for two commitments. A second offer requires at least 100 m estimated savings over separate trips and bounded detour for both orders; the check happens under the same rider lock and includes pending reservations. This is a geographic two-order heuristic, not global road-network optimization.
+- Optional surge-aware dispatch samples up to 100 due jobs across 16 coarse geographic zones and counts online available slots among up to 100 nearby riders per zone. Pressure of 2 or 4 widens the initial search to 5 or 10 km, respectively. Jobs aged 30 s retain priority. Sampling failures fall back to normal dispatch. No surge pricing or demand forecasts are implied.
+- Route ETA for a shared rider includes intervening route stops. Single-order route ETA uses a configured private OSRM-compatible router (cached); otherwise a distance-based estimate with a 1.3 detour factor and 25 km/h assumed speed is labeled `approximate`. No external routing provider is configured by default. ETA is unavailable when assignment/coordinates/freshness are missing. It is not a traffic forecast.
 
 ## API contract
 
@@ -53,6 +55,7 @@ JWT in `Authorization: Bearer TOKEN` for protected endpoints. Roles: customer, r
 | GET /api/restaurants/:id/menu | Discover actual menu item IDs |
 | PUT /api/restaurants/:id/location | Restaurant pickup coordinates |
 | POST /api/riders/:id/location | Own rider position |
+| GET /api/riders/:id/route | Own rider; current two-order route estimate |
 | GET /api/riders/:id/offers | Own pending offers |
 | POST /api/riders/:id/offers/:offerId/accept | Own live offer |
 | POST /api/riders/:id/offers/:offerId/decline | Own live offer |
@@ -61,6 +64,8 @@ JWT in `Authorization: Bearer TOKEN` for protected endpoints. Roles: customer, r
 | POST /api/payments/webhook | Signed provider event |
 | POST /api/support/ask | Customer/admin grounded order support |
 | POST /api/eval/actors | Explicit evaluation profile only |
+| GET /api/eval/dispatch-policy | Aggregate live pressure sample and policy flags; evaluation only |
+| GET / | Interactive same-origin evaluation demo; evaluation only |
 
 ### Order lifecycle
 
@@ -108,7 +113,7 @@ The stream emits `event: tracking` with a JSON snapshot containing order status,
 {"order_id":"ORDER_UUID","question":"Why is my order late?"}
 ```
 
-The support service authorizes order ownership before choosing a read-only tool (`get_order_status` or `get_delay_reason`). Set `SUPPORT_API_KEY` for OpenAI function calling and optionally `SUPPORT_MODEL` (default `gpt-5-mini`). The model selects intent only; it receives no order records, tokens or coordinates. The server executes the authorized tool and deterministically formats the answer from the result, preventing invented status/ETA. Without credentials or on provider failure, a local intent selector invokes the same tools; `mode` indicates model/local. Delay classification reports observed stages and operational thresholds, not speculative causes or promised delivery times.
+The support service authorizes order ownership before choosing a read-only tool (`get_order_status` or `get_delay_reason`). Set `SUPPORT_API_KEY` for model function calling and optionally `SUPPORT_MODEL` (default `gpt-5-mini`). `SUPPORT_API_BASE_URL` is an HTTPS OpenAI-compatible API base (default `https://api.openai.com/v1`); the configured provider must support chat completions with tools and bearer authorization. Never commit keys. An actual provider must be configured and validated separately. The model selects intent only; it receives no order records, tokens or coordinates. The server executes the authorized tool and deterministically formats the answer from the result, preventing invented status/ETA. Without credentials or on provider failure, a local intent selector invokes the same tools; `mode` indicates model/local. Delay classification reports observed stages and operational thresholds, not speculative causes or promised delivery times.
 
 ## Simulator and CI
 
@@ -123,7 +128,17 @@ Defaults to 200 orders and 100 moving riders; creates actual HTTP orders, signs 
 
 For sustained load and the 50,000-order problem statement, see [benchmark profiles and measurement methodology](docs/benchmark.md). The benchmark drives the real HTTP API from a separate process, supports rate-controlled arrival and closed-loop creation modes, audits persisted capacity overlap and reports API, PostgreSQL and Redis metrics.
 
-GitHub Actions runs compile, fresh migrations, tests, the 300-order scenario and a short paced benchmark. The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
+For a deployed evaluation stack, use the API-only HTTPS workload (no direct database access):
+
+```powershell
+$env:EVAL_BASE_URL = "https://YOUR_ACTUAL_DNS_NAME"
+$env:CONFIRM_EVAL_SMOKE = "true"
+npm run load:eval
+```
+
+Defaults: 300 orders, 100 moving riders, 3 orders/s, 120-second workload deadline. Overrides: `REMOTE_ORDERS`, `REMOTE_RIDERS`, `REMOTE_RATE`. Checks client-observed duplicate/capacity invariants plus final authenticated order reads; reports READY-to-accept p95. Unlike the local benchmark, it cannot audit historical SQL capacity overlap. Synthetic deliveries complete quickly and fixtures remain in the isolated database. Do not run concurrent demo/load sessions in the same area or aim this script at production.
+
+GitHub Actions runs compile, fresh migrations, race and route compatibility tests, the 300-order scenario, a short paced benchmark, and a disposable HTTPS smoke/load test with bonus policies enabled. The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
 
 ## Deployment
 
@@ -131,6 +146,12 @@ For a continuously running evaluation VM with Docker Compose and automatic HTTPS
 
 Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, private JWT secret, and webhook secret. Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. Live deployment requires hosting credentials and a separate environment; this repository does not provision them.
 
+## Evaluation dashboard and bonus policies
+
+The Azure Compose profile enables `ENABLE_ROUTE_BATCHING=true` and `ENABLE_SURGE_DISPATCH=true`. The normal application defaults both to false so mandatory nearest-rider behavior can be tested independently. Override either flag in the VM's private environment file and recreate the API container to roll back that policy.
+
+Open the evaluation root URL, start a demo, pay and prepare both orders, accept rider offers promptly, then drive the planned route. The browser creates synthetic actors, signs the specified mock webhook, reads the rider's actual offers and route, and subscribes to each customer's authenticated SSE stream. The route is a schematic drawn from actual API coordinates, not a road map. Dispatch time in the dashboard includes the human delay before accepting. The support panel shows the grounded tool and model/local mode. Pressure samples are live and may return empty when no work is due. Demo actor tokens live in browser memory; no private JWT/DB secret is exposed. Fixtures remain in the isolated environment. The dashboard is not present when evaluation hooks are disabled.
+
 ## Scope and trade-offs
 
-Capacity-aware concurrent delivery and endpoint rate limits are included. No claim is made of route-optimal batching, surge prediction, production payment settlement/refunds, or a 50,000-order/day production SLA without real infrastructure and endurance measurements.
+Capacity-aware route batching, surge-aware dispatch and Redis-backed endpoint rate limits are included. The two-order route planner optimizes geographic distance within the stated constraints, not road-network traffic or global rider scheduling. No claim is made of surge prediction, production payment settlement/refunds, or a 50,000-order/day production SLA without real infrastructure and endurance measurements.

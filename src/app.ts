@@ -14,6 +14,7 @@ import { registerRiderRoutes } from "./modules/riders/riderRoutes.js";
 import { registerRiderOfferRoutes } from "./modules/riders/riderOfferRoutes.js";
 import { registerRestaurantRoutes } from "./modules/restaurants/restaurantRoutes.js";
 import { registerSupportRoutes } from "./modules/support/supportRoutes.js";
+import { registerDemoRoutes } from "./modules/demo/demoRoutes.js";
 import { registerEvalRoutes } from "./modules/eval/evalRoutes.js";
 
 
@@ -68,6 +69,7 @@ export async function buildApp(options: { logger?: boolean } = {}) {
     await registerRiderOfferRoutes(app);
     await registerRestaurantRoutes(app);
     await registerEvalRoutes(app);
+    await registerDemoRoutes(app);
     await registerSupportRoutes(app);
 
     // Health check

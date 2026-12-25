@@ -31,6 +31,15 @@ jobs:
             sleep 2
           done
           NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run smoke:eval
+          curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/ | grep -q "Dispatch control room"
+          curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/demo/app.js > /tmp/tomato-demo.js
+          node --check /tmp/tomato-demo.js
+      - name: Exercise concurrent riders through HTTPS with both bonus policies
+        env:
+          REMOTE_ORDERS: "30"
+          REMOTE_RIDERS: "10"
+          REMOTE_RATE: "10"
+        run: NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run load:eval
       - name: Container logs on failure
         if: failure()
         run: docker compose -f compose.azure.yaml -p tomato-ci logs --tail=150
