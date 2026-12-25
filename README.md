@@ -12,7 +12,7 @@ An API-first backend for the Tomato Live engineering challenge: dispatch ready o
 | Live API and interactive demo | [Azure HTTPS deployment](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/) |
 | OpenAPI | [Swagger UI](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/docs) |
 | Health / dependency readiness | [Health](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/health) · [Readiness](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/ready) |
-| Evidence and operations | [Benchmarks](docs/benchmark.md) · [Recovery tests](docs/recovery.md) · [Azure deployment](docs/azure-deployment.md) · [Security review](docs/security.md) |
+| Evidence and operations | [Benchmarks](docs/benchmark.md) · [Recovery tests](docs/recovery.md) · [Azure deployment](docs/azure-deployment.md) · [Security review](docs/security.md) · [Readiness checklist](docs/readiness.md) |
 
 The live instance is a disposable **evaluation** environment, not a real payment or customer system.
 
@@ -211,7 +211,20 @@ Build `docker build -t tomato-dispatch .`. Use a long-running container host wit
 
 The Azure Compose profile enables `ENABLE_ROUTE_BATCHING=true` and `ENABLE_SURGE_DISPATCH=true`. The normal application defaults both to false so mandatory nearest-rider behavior can be tested independently. Override either flag in the VM's private environment file and recreate the API container to roll back that policy.
 
-Open the evaluation root URL, start a demo, pay and prepare both orders, accept rider offers promptly, then drive the planned route. The browser creates synthetic actors, signs the specified mock webhook, reads the rider's actual offers and route, and subscribes to each customer's authenticated SSE stream. The route is a schematic drawn from actual API coordinates, not a road map. Dispatch time in the dashboard includes the human delay before accepting. The support panel shows the grounded tool and model/local mode. Pressure samples are live and may return empty when no work is due. Demo actor tokens live in browser memory; no private JWT/DB secret is exposed. Fixtures remain in the isolated environment. The dashboard is not present when evaluation hooks are disabled.
+Open the evaluation root URL and choose **Run demo** for an automated end-to-end session, or **Create orders** to step through signed mock payments, asynchronous rider offers and simulated route movement yourself. The browser creates two synthetic orders and one rider with capacity two, reads the rider's actual offers and backend route, and subscribes to each customer's authenticated SSE stream. Accept promptly; offers expire after 30 seconds.
+
+The responsive console displays order lifecycle states, accepted active capacity, pending offer expiry timestamps, backend-planned stops, rider coordinates, ETA, the current dispatch-pressure sample and the actual grounded support response. The map is an explicitly geographic schematic, not a road map; rider movement and payments are simulated. The dispatch metric is the mean client READY-to-accept measurement for session orders (including any manual delay). Browser-observed HTTP P95 uses the most recent 200 measured JSON API calls in the session, excluding readiness/policy polling; it is not backend P95 or fleet telemetry. Historical benchmark evidence is separate.
+
+Tokens stay in browser memory. No real customer details, analytics, tracking cookies, external map tiles or real payments are used; synthetic fixtures remain in the isolated database. The dashboard and its static assets are absent when evaluation hooks are disabled. See the [readiness checklist](docs/readiness.md) for design, accessibility, privacy and operational scope.
+
+The Playwright browser smoke runs in CI against a **disposable localhost** Compose stack and verifies desktop/mobile layouts, order lifecycle actions, support and completion. For local Docker testing only, install the development browser once and explicitly opt in:
+
+```bash
+npx playwright install --with-deps --only-shell chromium
+CONFIRM_DEMO_UI_TEST=true EVAL_BASE_URL=https://localhost npm run test:demo-ui
+```
+
+The isolated local HTTPS stack must already be running. Never point this test at the public evaluation service; the browser harness restricts it to loopback.
 
 ## Repository structure
 

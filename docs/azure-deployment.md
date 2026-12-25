@@ -113,8 +113,14 @@ cd ~/tomato-dispatch
 git pull --ff-only origin main
 sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval config --quiet
 sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval up -d --build --wait
+sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval up -d --force-recreate --no-deps caddy
 sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval ps
 ```
+
+Recreate Caddy when `deploy/Caddyfile` changes so the mounted configuration
+is re-read. This briefly restarts HTTPS; named certificate and data volumes
+are preserved. The proxy compresses static dashboard content with gzip/zstd,
+not authenticated API responses or SSE.
 
 Azure Compose enables route-aware batching and surge-aware dispatch by
 default. Set `ENABLE_ROUTE_BATCHING=false` or
@@ -141,3 +147,42 @@ stop/deallocate the VM or delete the evaluation resource group after
 backing up anything you need. Disks and public IPs may continue using
 credit when a VM is stopped; monitor or remove unused resources. Never
 remove live evaluation resources before confirming the evaluation is done.
+
+
+## 5. Private database backups (optional operator task)
+
+The evaluation stack retains fixture data. PostgreSQL is the authoritative
+durable store; rider GEO/freshness, cache and invalidations in Redis are
+reconstructible via fresh pings. The backup script writes a consistent,
+compressed logical PostgreSQL archive to a private directory **outside** the
+repository and validates its catalog before publishing the filename. It never
+deletes older backups, stops services, or prints configuration secrets.
+
+On the evaluation VM, as the administrator with Docker access:
+
+```bash
+cd ~/tomato-dispatch
+sudo env BACKUP_DIR=/root/tomato-backups bash scripts/backup-eval.sh
+```
+
+For an optional nightly backup, use the root crontab (`sudo crontab -e`)
+with the repository's actual absolute location, for example:
+
+```cron
+0 3 * * * BACKUP_DIR=/root/tomato-backups /bin/bash /home/azureuser/tomato-dispatch/scripts/backup-eval.sh
+```
+
+Confirm that Docker and the script run successfully manually first. The path
+must be owned by the executing user with mode 700; backups are private files
+(mode 600), **not encrypted offsite storage**. Monitor available disk space,
+review retention, and arrange an independently secured offsite copy before
+relying on disaster recovery. Keep `.env.azure` and other credentials backed
+up separately in an authorized private store. Never commit backup files.
+
+CI restores a backup into a separate disposable database and compares order
+counts. To rehearse recovery manually, create a new isolated database rather
+than overwriting the live one, restore using `pg_restore --exit-on-error`, and
+check migrations, schema, records and application behavior before switching
+any configuration. A database count comparison is a smoke check, not proof
+of complete disaster recovery. Do not run restore or destructive fault tests
+against the live evaluation database.

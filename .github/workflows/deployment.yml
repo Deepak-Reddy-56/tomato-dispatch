@@ -39,6 +39,22 @@ jobs:
           curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/ | grep -q "Dispatch control room"
           curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/demo/app.js > /tmp/tomato-demo.js
           node --check /tmp/tomato-demo.js
+          for asset in client.js route-map.js; do
+            curl --cacert /tmp/tomato-ca.crt --fail --silent "https://localhost/demo/$asset" > "/tmp/$asset"
+            node --check "/tmp/$asset"
+          done
+          curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/demo/preview.png -o /tmp/tomato-preview.png
+          curl --cacert /tmp/tomato-ca.crt --fail --silent --compressed -H 'Accept-Encoding: gzip' \
+            -D /tmp/tomato-encoding.txt -o /dev/null https://localhost/demo/style.css
+          grep -qi '^content-encoding: gzip' /tmp/tomato-encoding.txt
+      - name: Install development browser test dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+      - name: Exercise dashboard in a real browser
+        env:
+          CONFIRM_DEMO_UI_TEST: "true"
+        run: npm run test:demo-ui
       - name: Exercise concurrent riders through HTTPS with both bonus policies
         env:
           REMOTE_ORDERS: "30"
@@ -57,6 +73,19 @@ jobs:
         env:
           CONFIRM_RECOVERY_TEST: "true"
         run: NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run test:recovery
+      - name: Validate backup and restore to a separate disposable database
+        env:
+          COMPOSE_PROJECT_NAME: tomato-ci
+          EVAL_ENV_FILE: ""
+        run: |
+          export BACKUP_DIR="$RUNNER_TEMP/tomato-backup"
+          archive="$(bash scripts/backup-eval.sh)"
+          docker compose -f compose.azure.yaml -p tomato-ci exec -T postgres createdb -U tomato tomato_backup_verify
+          docker compose -f compose.azure.yaml -p tomato-ci exec -T postgres pg_restore -U tomato --no-owner --no-acl --exit-on-error -d tomato_backup_verify < "$archive"
+          original="$(docker compose -f compose.azure.yaml -p tomato-ci exec -T postgres psql -U tomato -d tomato -qAt -c 'SELECT count(*) FROM orders')"
+          restored="$(docker compose -f compose.azure.yaml -p tomato-ci exec -T postgres psql -U tomato -d tomato_backup_verify -qAt -c 'SELECT count(*) FROM orders')"
+          test "$original" = "$restored"
+          test "$restored" -gt 0
       - name: Container logs on failure
         if: failure()
         run: docker compose -f compose.azure.yaml -p tomato-ci logs --tail=150

@@ -15,7 +15,8 @@
     "smoke:eval": "node scripts/remote-smoke.mjs",
     "load:eval": "node scripts/remote-load.mjs",
     "test:recovery": "node scripts/recovery-smoke.mjs",
-    "audit:deps": "npm audit --audit-level=high"
+    "audit:deps": "npm audit --audit-level=high",
+    "test:demo-ui": "node scripts/demo-ui-smoke.mjs"
   },
   "repository": {
     "type": "git",
@@ -41,6 +42,7 @@
   "devDependencies": {
     "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
+    "playwright": "1.62.1",
     "tsx": "4.23.16",
     "typescript": "7.1.2"
   },

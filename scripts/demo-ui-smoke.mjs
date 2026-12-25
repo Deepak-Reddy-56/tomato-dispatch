@@ -1,0 +1,84 @@
+// Browser end-to-end smoke against a disposable local Compose stack only.
+// The regular API smoke already verifies its TLS CA independently. Browser
+// certificate bypass is restricted to this loopback test origin.
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+if (process.env.CONFIRM_DEMO_UI_TEST !== "true") {
+  throw new Error("Set CONFIRM_DEMO_UI_TEST=true for a disposable loopback stack.");
+}
+const base = new URL(process.env.EVAL_BASE_URL ?? "https://localhost");
+if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) || !["http:", "https:"].includes(base.protocol)
+  || base.username || base.password || base.pathname !== "/" || base.search || base.hash) {
+  throw new Error("The browser smoke is restricted to a disposable loopback URL.");
+}
+const screenshotDir = process.env.DEMO_SCREENSHOT_DIR;
+if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
+});
+try {
+  const context = await browser.newContext({ ignoreHTTPSErrors: base.protocol === "https:", viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  const failures = [];
+  page.on("pageerror", error => failures.push(error.message));
+  const noOverflow = async () => {
+    const width = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      content: document.documentElement.scrollWidth,
+    }));
+    assert.ok(width.content <= width.viewport + 1, `Horizontal overflow: ${width.content} > ${width.viewport}`);
+  };
+  const shot = async name => { if (screenshotDir) await page.screenshot({ path: join(screenshotDir, name), fullPage: true }); };
+
+  await page.goto(base.href, { waitUntil: "domcontentloaded" });
+  await page.getByText("API ready", { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await page.title(), "Tomato Live — Dispatch control room");
+  await page.getByRole("button", { name: "Run demo" }).waitFor();
+  assert.ok(await page.getByText("No orders yet", { exact: true }).isVisible());
+  assert.ok(await page.getByRole("button", { name: "Pay & prepare" }).isDisabled());
+  await noOverflow();
+  await shot("desktop-initial.png");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noOverflow();
+  await shot("mobile-initial.png");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // Exercise manual controls to inspect a genuinely assigned route before
+  // driving. The single-click Run demo action reuses the same phases.
+  await page.getByRole("button", { name: "Create orders" }).click();
+  await page.getByText("Two unpaid orders created.", { exact: false }).waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: "Pay & prepare" }).click();
+  await page.getByText("Both orders are READY.", { exact: false }).waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: "Accept offers" }).click();
+  await page.getByText("Both orders accepted.", { exact: false }).waitFor({ timeout: 85000 });
+  await page.waitForFunction(() => document.getElementById("metric-capacity").textContent === "2 / 2", null, { timeout: 20000 });
+  assert.equal(await page.locator("#stops li").count(), 4);
+  assert.match(await page.locator("#route-distance").innerText(), /km$/);
+  await shot("desktop-assigned.png");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noOverflow();
+  await shot("mobile-assigned.png");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // Resume demo runs all remaining legal stages using the backend route.
+  await page.getByRole("button", { name: "Resume demo" }).click();
+  await page.getByText("Both deliveries confirmed by the order API.", { exact: false }).waitFor({ timeout: 90000 });
+  assert.equal(await page.locator("#metric-delivered").innerText(), "2");
+  assert.equal(await page.locator("#metric-capacity").innerText(), "0 / 2");
+  await page.getByRole("button", { name: "Where is my order?" }).click();
+  await page.waitForFunction(() => /get_order_status/.test(document.getElementById("support-mode").textContent), null, { timeout: 20000 });
+  assert.match(await page.locator("#support-mode").innerText(), /Local|Model/);
+  assert.ok((await page.locator("#answer").innerText()).length > 10);
+  await page.getByText("Demo data & usage notice", { exact: true }).click();
+  assert.ok(await page.getByText("This is an engineering evaluation", { exact: false }).isVisible());
+  await noOverflow();
+  await shot("desktop-complete.png");
+  assert.deepEqual(failures, []);
+  console.log(JSON.stringify({ result: "passed", orders: 2, delivered: 2, mobile_width: 390, browser_errors: failures.length }));
+} finally {
+  await browser.close();
+}

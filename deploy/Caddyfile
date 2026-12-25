@@ -7,5 +7,9 @@
         Referrer-Policy no-referrer
         Strict-Transport-Security "max-age=31536000"
     }
+    # Compress static/demo content only; authenticated API and SSE responses
+    # bypass the encoder to preserve privacy and prompt stream flushing.
+    @dashboard path / /demo/*
+    encode @dashboard zstd gzip
     reverse_proxy api:3000
 }
