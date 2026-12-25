@@ -61,11 +61,11 @@ function Dashboard({ role }: { role: Role }) {
     return <Navigate to={"/" + account.role} replace />;
   const config = configs[role],
     View = config.component;
-  async function signOut() {
+  async function signOut(all = false) {
     setBusy(true);
     setError(null);
     try {
-      await logout();
+      await logout(all);
       navigate("/login", { replace: true });
     } catch (err) {
       setError(err);
@@ -110,9 +110,12 @@ function Dashboard({ role }: { role: Role }) {
             <small>{role}</small>
           </div>
         </div>
-        <button className="secondary" onClick={signOut} disabled={busy}>
-          {busy ? "Signing out…" : "Sign out"}
-        </button>
+        <div className="session-actions">
+          <button className="secondary" onClick={() => void signOut()} disabled={busy}>
+            {busy ? "Signing out…" : "Sign out"}
+          </button>
+          <button className="link" onClick={() => void signOut(true)} disabled={busy}>Sign out all devices</button>
+        </div>
         <ErrorText error={error} />
       </aside>
       <main id="main" tabIndex={-1} className="main">

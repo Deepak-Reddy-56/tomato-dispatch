@@ -11,5 +11,7 @@
     # bypass the encoder to preserve privacy and prompt stream flushing.
     @dashboard path / /demo/* /app /app/*
     encode @dashboard zstd gzip
-    reverse_proxy api:3000
+    reverse_proxy api:3000 {
+        header_up X-Forwarded-For {remote_host}
+    }
 }

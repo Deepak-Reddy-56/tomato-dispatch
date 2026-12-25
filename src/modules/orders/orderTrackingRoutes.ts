@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { getTrackingSnapshot } from "./orderTrackingService.js";
 import { createTrackingHub, riderLocationChannel, trackingChannel } from "./trackingHub.js";
+import { sessionIsActive } from "../accounts/sessionService.js";
 import { z } from "zod";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
@@ -88,6 +89,7 @@ export async function registerOrderTrackingRoutes(app: FastifyInstance): Promise
         try {
           while (dirty && !closed) {
             dirty = false;
+            if (!(await sessionIsActive(request.user))) { close(); return; }
             send(await getTrackingSnapshot(id, request.user, request.log));
           }
         } catch (error) {

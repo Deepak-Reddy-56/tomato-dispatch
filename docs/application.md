@@ -26,14 +26,37 @@ authorization boundary: API role and ownership checks remain authoritative.
   also uses Secure and the `__Host-` prefix. No JWT in browser local/session
   storage. Login, refresh, registration and logout require the exact configured
   Origin. See [OWASP CSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
-- Logout deletes the refresh session and clears the cookie/client state. An
-  already copied access token can remain valid until its short expiry. Refresh
-  sessions expire after seven days; expired sessions for an actor are removed
-  on that actor's next login. Additional expiry housekeeping, immediate
-  access-token revocation, account disablement, email verification, password
-  reset/change and MFA are future production requirements.
-- The client serializes refresh operations within a tab and uses Web Locks
-  when supported to coordinate cookie rotation across tabs.
+- Each application JWT carries a stable session UUID. An indexed PostgreSQL
+  lookup checks that session on authenticated requests; the original evaluator
+  tokens have no session ID and do not incur this lookup. Logout and refresh
+  replay delete the whole session family, immediately rejecting subsequent
+  access/refresh requests. A request already in flight may finish; SSE checks
+  revocation on event refresh and at least every 15 seconds.
+- Consumed refresh hashes are retained until the family is deleted/expired.
+  Rotation locks the stable family row; concurrent reuse revokes the family.
+  The client serializes refresh within a tab and uses Web Locks across tabs
+  where available. Browsers without Web Locks may require re-login on a race.
+  Expired families are removed at the actor's next login.
+- Admin, restaurant and rider accounts must complete password + WebAuthn passkey
+  with authenticator user verification. Password verification alone never
+  issues a privileged JWT or refresh cookie. [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server)
+  verifies the signature, configured origin/RP ID, challenge, and authenticator
+  counter. Redis challenges expire in 180 seconds and are consumed atomically.
+  One-time enrollment codes are random, hashed in PostgreSQL, valid for 30
+  minutes and consumed transactionally only after successful registration.
+  Operator recovery invalidates old credentials, pending challenges and sessions.
+  No SMS/email OTP or password-only recovery bypass is offered.
+- Registration requires explicit `age_confirmed: true`; the server records
+  timestamp and policy version, not a birth date. This is self-attestation, not
+  age verification. Redis limits registration to five requests per IP per ten
+  minutes, three per normalized email per hour and 60 valid-body requests per
+  minute globally; login and MFA have separate limits. The Azure API trusts
+  exactly one private Caddy hop, which overwrites X-Forwarded-For.
+- All credential and session database queries bind parameters. Existing access
+  JWTs issued before migration 017 have at most five minutes remaining on core
+  APIs; upgraded application-only endpoints require a session UUID immediately.
+  Rotate JWT_SECRET in a planned maintenance window if immediate invalidation
+  of all old tokens (including evaluator tokens) is required.
 
 ## Start and provision
 
@@ -52,7 +75,7 @@ The evaluation hook and app mock checkout are intentionally restricted to the
 isolated evaluation profile, not production. Physically separate the standard
 application and evaluator databases before real users are onboarded.
 
-After reviewed changes are deployed and migration 016 has succeeded, provision
+After reviewed changes are deployed and migration 017 has succeeded, provision
 the first admin from your private SSH terminal. This operator command reads
 credentials via stdin; the password is not echoed or passed as a CLI argument:
 
@@ -69,9 +92,35 @@ development the same JSON can be piped privately to
 `node dist/modules/accounts/provisionCli.js` after build and migration.
 The CLI also supports customer, restaurant and rider, with rider capacity 1–2.
 
-Sign in at `/app/` with your admin credentials. Provision restaurant and rider
-accounts in **Onboard partner**, then use distinct browser contexts/profiles
-for each account during a walkthrough. Share initial credentials privately.
+### Enroll an existing or new administrator
+
+Migration 017 deliberately signs out existing application sessions. It does not
+delete accounts, orders, or riders. **Do not recreate an existing admin.**
+After deploying, restart Caddy to load the updated trusted-forwarding config.
+From the private SSH terminal, issue the initial enrollment code:
+
+```bash
+cd ~/tomato-dispatch
+python3 -c 'import getpass,json; print(json.dumps({"email":getpass.getpass("Account email: "),"mode":"enroll"}))' \
+  | sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval \
+      exec -T api node dist/modules/accounts/enrollmentCli.js
+```
+
+The output contains a one-time secret; never paste it into GitHub, chat, logs
+or a screenshot. Visit `/app/` on the exact configured HTTPS origin, enter
+the existing admin credentials, enter the code, then create a passkey using
+Windows Hello, a supported phone, or a compatible security key. Subsequent
+sign-ins require password and passkey. If a device is lost, an authorized VM
+operator must independently verify the account holder and use the same command
+with `"mode":"recover"` instead; this is destructive to the account's old
+passkey and sessions. An expired unused enrollment can be reissued using
+`enroll`. Each privileged account supports one registered credential.
+
+Provision restaurant and rider accounts in **Onboard partner**. The admin
+gets the 30-minute enrollment code once; share it privately through a separate
+channel from the initial password. Use distinct browser contexts/profiles for
+each role during a walkthrough. Customers use password login and must attest
+that they are 18+. Keep signup disabled outside a disposable evaluation.
 No real payment provider is configured: standard-mode orders stay unpaid
 until the existing signed webhook receives an authorized event.
 
@@ -103,12 +152,15 @@ Cookie-mutation endpoints require the same Origin.
 | Endpoint | Access |
 | --- | --- |
 | GET /api/auth/config | Public: customer registration flag |
-| POST /api/auth/register | Public, opt-in: email, password, display_name (customer only) |
-| POST /api/auth/login | Public: email, password |
+| POST /api/auth/register | Public, opt-in: email, password, display_name, age_confirmed=true (customer only) |
+| POST /api/auth/login | Public: email, password; privileged response contains MFA ticket only |
+| POST /api/auth/mfa/enroll | Password-authenticated ticket + one-time enrollment code; returns creation options |
+| POST /api/auth/mfa/verify | One-time ticket + WebAuthn response; returns session only on verification |
 | POST /api/auth/refresh | Refresh cookie; rotates and returns renewed access token |
 | POST /api/auth/logout | Refresh cookie; revoke and clear |
+| POST /api/auth/logout-all | Application JWT + exact Origin; revoke every session for the actor |
 | GET /api/auth/me | Application JWT |
-| POST /api/accounts | Application admin: display_name, email, password, role restaurant/rider, optional capacity |
+| POST /api/accounts | Application admin: display_name, email, password, role restaurant/rider, optional capacity; returns one-time enrollment code |
 | GET /api/portal/config | Public: isolated mock checkout flag |
 | GET /api/portal/restaurants | Application customer; `limit`, `after` UUID |
 | GET /api/portal/orders | Application role; `limit`, `after` UUID scoped to visible list |
@@ -126,6 +178,8 @@ restrictions, all four views, mock checkout and actual dispatch/delivery.
 
 This is an evaluation-quality application foundation, not a claim of production
 identity assurance. Before real deployment: email verification, password change
-and recovery, MFA for privileged accounts, per-client trusted-proxy rate limiting,
-account disabling, privacy/retention controls, commercial checkout, road maps,
+and recovery, customer MFA, multi-passkey self-service recovery, account disabling,
+security-event audit/alerting, automatic session expiry housekeeping, privacy/retention controls, commercial checkout, road maps,
 and background-capable rider application. External AI activation remains deferred.
+
+A stolen live bearer token can still be used until expiry or revocation; TLS, HttpOnly cookies, in-memory JWTs and replay detection reduce risk, not eliminate it. Email ownership and actual age are not verified; duplicate registration can disclose account existence. No password change or email reset provider is configured.

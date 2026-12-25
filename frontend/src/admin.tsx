@@ -23,13 +23,17 @@ export function Admin() {
     refetchInterval: 10000,
   });
   const [role, setRole] = useState("restaurant"),
-    [notice, setNotice] = useState("");
+    [notice, setNotice] = useState(""),
+    [enrollment, setEnrollment] = useState("");
   const create = useAction(
     async (input: object) => {
-      const result = await api<{ display_name: string; role: string }>(
+      setEnrollment("");
+      setNotice("");
+      const result = await api<{ display_name: string; role: string; enrollment_code: string }>(
         "/api/accounts",
         json(input),
       );
+      setEnrollment(result.enrollment_code);
       setNotice(
         result.display_name + " was provisioned as " + result.role + ".",
       );
@@ -163,10 +167,11 @@ export function Admin() {
               </p>
             )}
           </form>
-          <p className="muted small">
-            Share initial credentials privately. Password recovery, account
-            verification and MFA are not yet available.
-          </p>
+          {enrollment && <div className="form">
+            <label>One-time enrollment code<input readOnly value={enrollment} aria-label="One-time enrollment code" /></label>
+            <p className="muted small">Share privately, separately from the initial password. Expires in 30 minutes.</p>
+            <button className="link" onClick={() => setEnrollment("")}>Hide code</button>
+          </div>}
         </Panel>
       </div>
       <Panel
