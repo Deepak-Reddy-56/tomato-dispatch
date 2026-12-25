@@ -1,0 +1,89 @@
+# Isolated evaluation stack. Use a dedicated Compose project and .env.azure.
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate an independent hex password}
+      POSTGRES_DB: tomato
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *bounded-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *bounded-logging
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["sh", "-c", "npm run migrate && exec node dist/server.js"]
+    environment:
+      NODE_ENV: production
+      DEPLOYMENT_PROFILE: evaluation
+      ENABLE_EVAL_HOOKS: "true"
+      PORT: "3000"
+      DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?Generate an independent hex password}@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?Generate an independent private JWT secret}
+      WEBHOOK_SECRET: whsec_aiopen_r2_test
+      DISPATCH_POLL_MS: "250"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+    logging: *bounded-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      EVAL_DOMAIN: ${EVAL_DOMAIN:?Set the VM DNS hostname without a URL scheme}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *bounded-logging
+
+volumes:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:

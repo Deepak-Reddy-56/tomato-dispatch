@@ -1,0 +1,5 @@
+# Only Caddy publishes host ports; API and stores are reachable inside Compose.
+# Caddy automatically flushes text/event-stream responses.
+{$EVAL_DOMAIN} {
+    reverse_proxy api:3000
+}

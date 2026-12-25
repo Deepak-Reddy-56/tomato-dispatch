@@ -1,0 +1,39 @@
+name: Azure Compose smoke
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EVAL_DOMAIN: localhost
+      EVAL_BASE_URL: https://localhost
+      POSTGRES_PASSWORD: ci-eval-db-only
+      JWT_SECRET: ci-only-azure-evaluation-fixture-not-a-deployment-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build and start isolated stack
+        run: docker compose -f compose.azure.yaml -p tomato-ci up -d --build --wait --wait-timeout 180
+      - name: Trust local Caddy CA and smoke actual HTTPS API
+        run: |
+          for i in {1..30}; do
+            if docker compose -f compose.azure.yaml -p tomato-ci cp caddy:/data/caddy/pki/authorities/local/root.crt /tmp/tomato-ca.crt \
+              && curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/ready; then
+              break
+            fi
+            sleep 2
+          done
+          NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run smoke:eval
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose -f compose.azure.yaml -p tomato-ci logs --tail=150
+      - name: Remove disposable CI stack
+        if: always()
+        run: docker compose -f compose.azure.yaml -p tomato-ci down -v

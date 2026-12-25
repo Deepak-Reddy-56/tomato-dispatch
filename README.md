@@ -127,6 +127,8 @@ GitHub Actions runs compile, fresh migrations, tests, the 300-order scenario and
 
 ## Deployment
 
+For a continuously running evaluation VM with Docker Compose and automatic HTTPS, see the [Azure VM deployment guide](docs/azure-deployment.md).
+
 Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, private JWT secret, and webhook secret. Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. Live deployment requires hosting credentials and a separate environment; this repository does not provision them.
 
 ## Scope and trade-offs

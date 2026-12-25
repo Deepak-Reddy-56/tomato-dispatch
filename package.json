@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
     "simulate": "node --import tsx scripts/simulate.mjs",
-    "benchmark": "node --import tsx scripts/benchmark.mjs"
+    "benchmark": "node --import tsx scripts/benchmark.mjs",
+    "smoke:eval": "node scripts/remote-smoke.mjs"
   },
   "repository": {
     "type": "git",
