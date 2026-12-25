@@ -15,12 +15,14 @@ import { registerRiderOfferRoutes } from "./modules/riders/riderOfferRoutes.js";
 import { registerRestaurantRoutes } from "./modules/restaurants/restaurantRoutes.js";
 import { registerSupportRoutes } from "./modules/support/supportRoutes.js";
 import { registerDemoRoutes } from "./modules/demo/demoRoutes.js";
+import { registerAccountRoutes } from "./modules/accounts/accountRoutes.js";
+import { registerPortalRoutes } from "./modules/portal/portalRoutes.js";
 import { registerEvalRoutes } from "./modules/eval/evalRoutes.js";
 
 
 export async function buildApp(options: { logger?: boolean } = {}) {
     const app = Fastify({
-        logger: options.logger === false ? false : { redact: ["req.headers.authorization", "req.headers.x-signature"] }
+        logger: options.logger === false ? false : { redact: ["req.headers.authorization", "req.headers.x-signature", "req.headers.cookie", "res.headers.set-cookie"] }
     });
 
     // Order, rider and token responses must not be stored in browser/proxy caches.
@@ -69,6 +71,8 @@ export async function buildApp(options: { logger?: boolean } = {}) {
         routePrefix: "/docs"
     });
 
+    await registerAccountRoutes(app);
+    await registerPortalRoutes(app);
     await registerOrderRoutes(app);
     await registerOrderTrackingRoutes(app);
     await registerPaymentRoutes(app);

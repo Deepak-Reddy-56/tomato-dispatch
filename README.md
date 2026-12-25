@@ -10,11 +10,12 @@ An API-first backend for the Tomato Live engineering challenge: dispatch ready o
 | Evaluation resource | Link |
 | --- | --- |
 | Live API and interactive demo | [Azure HTTPS deployment](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/) |
+| Role-based application | [Tomato Live app](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/app/) · [Account setup and application guide](docs/application.md) |
 | OpenAPI | [Swagger UI](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/docs) |
 | Health / dependency readiness | [Health](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/health) · [Readiness](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/ready) |
 | Evidence and operations | [Benchmarks](docs/benchmark.md) · [Recovery tests](docs/recovery.md) · [Azure deployment](docs/azure-deployment.md) · [Security review](docs/security.md) · [Readiness checklist](docs/readiness.md) |
 
-The live instance is a disposable **evaluation** environment, not a real payment or customer system.
+The live instance is a disposable **evaluation** environment, not a real payment or customer system. The React app at `/app/` uses separate credential-backed accounts; do not use real credentials or customer information on this public evaluation deployment.
 
 ## Results at a glance
 
@@ -55,6 +56,7 @@ cp .env.example .env
 docker compose up -d postgres redis
 npm ci
 npm run migrate
+npm run build
 npm run dev
 ```
 
@@ -106,7 +108,7 @@ flowchart LR
 
 ## API contract
 
-HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production tokens must include a valid expiry. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook; production identity provisioning is external to this service. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
+HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production tokens must include a valid expiry. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook. Application accounts use the separate password and rotating refresh-session system described in [the application guide](docs/application.md); the evaluator token contract is unchanged. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
 
 | Method and path | Role / purpose |
 | --- | --- |
@@ -199,13 +201,17 @@ npm run load:eval
 
 Defaults: 300 orders, 100 moving riders, 3 orders/s, 120-second workload deadline. Overrides: `REMOTE_ORDERS`, `REMOTE_RIDERS`, `REMOTE_RATE`, `REMOTE_DEADLINE_SECONDS`, `REMOTE_LAT`, `REMOTE_LNG`. Checks client-observed duplicate/capacity invariants plus final authenticated order reads; reports READY-to-accept p50/p95/p99, arrival lag, throughput and bounded per-endpoint request timing samples. The generated run ID identifies the fixture orders for a separate read-only historical SQL audit. Synthetic deliveries complete quickly and fixtures remain in the isolated database. See the [public HTTPS endurance profile and exact-run SQL audit](docs/benchmark.md#public-https-endurance-profile). Do not run concurrent demo/load sessions in the same area or aim this script at production.
 
-GitHub Actions checks forbidden tracked artifacts, known npm vulnerabilities (fails at high/critical), compile, fresh migrations, race and route compatibility tests, the 300-order scenario, a short paced benchmark, and a disposable HTTPS smoke/load test with bonus policies enabled. The Compose workflow also tests abrupt API death, dependency outages, durable reoffer and actual rider TTL expiry; see [recovery and failure testing](docs/recovery.md). The Dockerfile builds a minimal runtime with compiled TypeScript and production dependencies.
+GitHub Actions checks forbidden tracked artifacts, known npm vulnerabilities (fails at high/critical), compile, fresh migrations, race and route compatibility tests, the 300-order scenario, a short paced benchmark, and a disposable HTTPS smoke/load test with bonus policies enabled. The Compose workflow also tests abrupt API death, dependency outages, durable reoffer and actual rider TTL expiry; see [recovery and failure testing](docs/recovery.md). The Dockerfile builds a minimal runtime with compiled TypeScript, static React assets and production dependencies. The isolated Compose workflow also tests a complete signed-in delivery across all four application roles.
 
 ## Deployment
 
 For a continuously running evaluation VM with Docker Compose and automatic HTTPS, see the [Azure VM deployment guide](docs/azure-deployment.md).
 
 Build `docker build -t tomato-dispatch .`. Use a long-running container host with PostgreSQL and Redis (or Docker Compose locally), not request-only serverless functions. Set `NODE_ENV=production`, database/Redis URLs, a private JWT secret (32+ characters), and an independent private webhook secret (32+ characters for standard production). Run `npm run migrate` as a release task before starting the application, then expose port 3000 behind TLS. For isolated evaluator deployment use the profile and test webhook secret specified above. Allow streaming responses and disable reverse-proxy buffering. Configure private routing and optional AI credentials separately. Deployment credentials are operator-managed. The public evaluation VM uses the isolated Azure Compose profile linked above.
+
+## Application workspace
+
+Visit `/app/` for the role-based React application. Provision the first admin privately from the [account setup and application guide](docs/application.md); registration is opt-in for customers, and restaurant/rider accounts require admin provisioning. The evaluator continues to use `/` and the documented hooks without a login. The app is a disposable evaluation-quality foundation, not a real checkout or production identity system.
 
 ## Evaluation dashboard and bonus policies
 
@@ -235,7 +241,8 @@ The isolated local HTTPS stack must already be running. Never point this test at
 | `src/modules/orders/`, `payments/`, `restaurants/` | Order lifecycle, payment verification, menu and pickup locations |
 | `src/modules/dispatch/`, `riders/` | Durable worker, offers, capacity, batching, surge and GEO ingestion |
 | `src/modules/support/` | Tool selection, authorized support, delay classification |
-| `src/modules/eval/`, `demo/`, `public/` | Evaluation-only actor seeding and dashboard |
+| `src/modules/eval/`, `demo/`, `public/` | Evaluation actor seeding and static assets |
+| `src/modules/accounts/`, `portal/`, `frontend/` | Application identity, scoped read/action APIs and React role workspaces |
 | `database/migrations/` | Ordered schema and database constraints |
 | `tests/`, `scripts/` | Unit and integration tests, simulation, benchmarks and historical audit |
 | `docs/`, `deploy/`, `.github/workflows/` | Evidence, guides, HTTPS proxy and CI |

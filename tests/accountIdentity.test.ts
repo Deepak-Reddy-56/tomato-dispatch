@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+
+process.env.NODE_ENV = "test";
+process.env.ENABLE_EVAL_HOOKS = "true";
+process.env.DEPLOYMENT_PROFILE = "evaluation";
+process.env.JWT_SECRET = "account-test-fixture-secret-not-for-deployment";
+process.env.WEBHOOK_SECRET = "whsec_aiopen_r2_test";
+process.env.APP_PUBLIC_ORIGIN = "http://localhost:3000";
+process.env.ENABLE_CUSTOMER_SIGNUP = "true";
+
+const { buildApp } = await import("../src/app.js");
+const { pool } = await import("../src/config/database.js");
+const { provisionAccount } = await import(
+  "../src/modules/accounts/accountService.js"
+);
+const { hashPassword, verifyPassword } = await import(
+  "../src/modules/accounts/password.js"
+);
+const password = "disposable-test-" + randomUUID();
+const suffix = randomUUID();
+const actors: string[] = [];
+let app: Awaited<ReturnType<typeof buildApp>>;
+const origin = "http://localhost:3000";
+
+before(async () => {
+  app = await buildApp({ logger: false });
+});
+after(async () => {
+  if (app) await app.close();
+  await pool.query(
+    "DELETE FROM payment_events WHERE order_id IN (SELECT id FROM orders WHERE customer_id=ANY($1::uuid[]))",
+    [actors],
+  );
+  await pool.query("DELETE FROM orders WHERE customer_id=ANY($1::uuid[])", [
+    actors,
+  ]);
+  await pool.query(
+    "DELETE FROM menu_items WHERE restaurant_id=ANY($1::uuid[])",
+    [actors],
+  );
+  await pool.query("DELETE FROM actors WHERE id=ANY($1::uuid[])", [actors]);
+  await pool.end();
+});
+
+test("passwords are salted and asynchronous verification rejects wrong credentials", async () => {
+  const a = await hashPassword(password),
+    b = await hashPassword(password);
+  assert.notEqual(a, b);
+  assert.ok(!a.includes(password));
+  assert.ok(await verifyPassword(password, a));
+  assert.equal(await verifyPassword("wrong", a), false);
+  assert.equal(await verifyPassword(password, "bad-hash"), false);
+});
+
+test("real accounts, strict roles, rotating cookie, scoped orders and mock payment", async () => {
+  const admin = await provisionAccount({
+    email: `admin-${suffix}@example.test`,
+    password,
+    display_name: "Admin fixture",
+    role: "admin",
+  });
+  actors.push(admin.id);
+  const send = (
+    url: string,
+    payload: object = {},
+    token?: string,
+    headers: Record<string, string> = {},
+  ) =>
+    app.inject({
+      method: "POST",
+      url,
+      payload,
+      headers: {
+        origin,
+        ...(token ? { authorization: "Bearer " + token } : {}),
+        ...headers,
+      },
+    });
+  const login = (email: string, pass = password) =>
+    send("/api/auth/login", { email, password: pass });
+  const badOrigin = await send(
+    "/api/auth/login",
+    { email: admin.email, password },
+    undefined,
+    { origin: "https://other.example" },
+  );
+  assert.equal(badOrigin.statusCode, 403);
+  assert.equal((await login(admin.email, "wrong")).statusCode, 401);
+  assert.equal(
+    (await login("missing-" + suffix + "@example.test")).statusCode,
+    401,
+  );
+  const logged = await login(admin.email);
+  assert.equal(logged.statusCode, 200, logged.body);
+  const adminToken = logged.json().access_token as string;
+  const initial = String(logged.headers["set-cookie"]);
+  assert.match(initial, /HttpOnly/i);
+  assert.match(initial, /SameSite=Strict/i);
+  assert.equal(logged.headers["cache-control"], "no-store");
+  assert.equal(logged.json().account.role, "admin");
+  assert.equal(logged.json().expires_in, 300);
+  assert.equal(logged.json().account.password_hash, undefined);
+  const jwt = app.jwt.decode(adminToken) as { iat: number; exp: number };
+  assert.equal(jwt.exp - jwt.iat, 300);
+  const refresh = await send("/api/auth/refresh", {}, undefined, {
+    cookie: initial.split(";")[0],
+  });
+  assert.equal(refresh.statusCode, 200, refresh.body);
+  const renewed = String(refresh.headers["set-cookie"]).split(";")[0];
+  assert.notEqual(renewed, initial.split(";")[0]);
+  assert.equal(
+    (
+      await send("/api/auth/refresh", {}, undefined, {
+        cookie: initial.split(";")[0],
+      })
+    ).statusCode,
+    401,
+  );
+  assert.equal(
+    (await send("/api/auth/logout", {}, undefined, { cookie: renewed }))
+      .statusCode,
+    204,
+  );
+  assert.equal(
+    (await send("/api/auth/refresh", {}, undefined, { cookie: renewed }))
+      .statusCode,
+    401,
+  );
+
+  const register = async (name: string) => {
+    const result = await send("/api/auth/register", {
+      display_name: name,
+      email: name + "-" + suffix + "@example.test",
+      password,
+    });
+    assert.equal(result.statusCode, 201, result.body);
+    actors.push(result.json().account.id);
+    return result.json();
+  };
+  assert.equal(
+    (
+      await send("/api/auth/register", {
+        display_name: "bad",
+        email: "bad-" + suffix + "@example.test",
+        password,
+        role: "admin",
+      })
+    ).statusCode,
+    400,
+  );
+  const customer = await register("customer"),
+    other = await register("other");
+  const partner = {
+    display_name: "Kitchen",
+    email: "kitchen-" + suffix + "@example.test",
+    password,
+    role: "restaurant",
+  };
+  assert.equal(
+    (await send("/api/accounts", partner, customer.access_token)).statusCode,
+    403,
+  );
+  assert.equal(
+    (await send("/api/accounts", { ...partner, role: "admin" }, adminToken))
+      .statusCode,
+    400,
+  );
+  const created = await send("/api/accounts", partner, adminToken);
+  assert.equal(created.statusCode, 201, created.body);
+  const restaurant = created.json();
+  actors.push(restaurant.id);
+  const riderResponse = await send(
+    "/api/accounts",
+    {
+      display_name: "Rider",
+      email: "rider-" + suffix + "@example.test",
+      password,
+      role: "rider",
+      capacity: 2,
+    },
+    adminToken,
+  );
+  assert.equal(riderResponse.statusCode, 201, riderResponse.body);
+  const rider = riderResponse.json();
+  actors.push(rider.id);
+  assert.equal(
+    (
+      await pool.query("SELECT capacity FROM riders WHERE actor_id=$1", [
+        rider.id,
+      ])
+    ).rows[0].capacity,
+    2,
+  );
+  const restaurantToken = (await login(restaurant.email)).json().access_token;
+  assert.equal(
+    (
+      await app.inject({
+        method: "PUT",
+        url: `/api/restaurants/${restaurant.id}/location`,
+        headers: { authorization: "Bearer " + restaurantToken },
+        payload: { latitude: 12.9, longitude: 77.6 },
+      })
+    ).statusCode,
+    204,
+  );
+  const item = await send(
+    "/api/portal/menu",
+    { name: "Test meal", price_cents: 899 },
+    restaurantToken,
+  );
+  assert.equal(item.statusCode, 201, item.body);
+  const order = await send(
+    "/api/orders",
+    {
+      restaurant_id: restaurant.id,
+      delivery_location: { latitude: 12.91, longitude: 77.61 },
+      items: [{ menu_item_id: item.json().id, quantity: 1 }],
+    },
+    customer.access_token,
+    { "idempotency-key": randomUUID() },
+  );
+  assert.equal(order.statusCode, 201, order.body);
+  const orderId = order.json().id;
+  const list = (token: string) =>
+    app.inject({
+      url: "/api/portal/orders?limit=100",
+      headers: { authorization: "Bearer " + token },
+    });
+  assert.ok(
+    (await list(customer.access_token))
+      .json()
+      .orders.some((o: { id: string }) => o.id === orderId),
+  );
+  assert.ok(
+    (await list(restaurantToken))
+      .json()
+      .orders.some((o: { id: string }) => o.id === orderId),
+  );
+  assert.ok(
+    !(await list(other.access_token))
+      .json()
+      .orders.some((o: { id: string }) => o.id === orderId),
+  );
+  assert.equal(
+    (
+      await send(
+        `/api/portal/orders/${orderId}/mock-payment`,
+        {},
+        other.access_token,
+      )
+    ).statusCode,
+    404,
+  );
+  const paid = await send(
+    `/api/portal/orders/${orderId}/mock-payment`,
+    {},
+    customer.access_token,
+  );
+  assert.equal(paid.statusCode, 200, paid.body);
+  const replay = await send(
+    `/api/portal/orders/${orderId}/mock-payment`,
+    {},
+    customer.access_token,
+  );
+  assert.equal(replay.statusCode, 200, replay.body);
+  assert.equal(replay.json().duplicate, true);
+  const record = await app.inject({
+    url: `/api/orders/${orderId}`,
+    headers: { authorization: "Bearer " + customer.access_token },
+  });
+  assert.equal(record.json().payment_status, "SUCCEEDED");
+  const fake = app.jwt.sign(
+    { sub: randomUUID(), role: "admin" },
+    { expiresIn: "1h" },
+  );
+  assert.equal(
+    (
+      await send(
+        "/api/accounts",
+        { ...partner, email: "fake-" + suffix + "@example.test" },
+        fake,
+      )
+    ).statusCode,
+    401,
+  );
+});

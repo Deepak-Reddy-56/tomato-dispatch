@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
+COPY frontend ./frontend
 RUN npm run build
 
 FROM node:24-alpine AS runtime
@@ -14,6 +15,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY database ./database
 COPY public ./public
+COPY --from=build /app/public/portal ./public/portal
 COPY scripts/migrate.mjs ./scripts/migrate.mjs
 USER node
 EXPOSE 3000

@@ -35,3 +35,8 @@ it("does not expose demo assets or dispatch pressure when evaluation is disabled
     assert.equal(response.statusCode, 404);
   }
 });
+
+it("does not expose the application mock payment route without evaluation hooks", async () => {
+  const response=await app.inject({method:"POST",url:"/api/portal/orders/00000000-0000-4000-8000-000000000001/mock-payment"});
+  assert.equal(response.statusCode,404);
+});
