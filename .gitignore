@@ -28,3 +28,6 @@ tmp/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Compiled React application
+public/portal/

@@ -1,0 +1,204 @@
+// Only isolated HTTPS loopback Compose. No real accounts, payments or GPS.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+if (process.env.CONFIRM_PORTAL_UI_TEST !== "true")
+  throw new Error("Explicit disposable-stack confirmation required");
+const base = new URL(process.env.EVAL_BASE_URL ?? "https://localhost");
+if (
+  base.protocol !== "https:" ||
+  !["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) ||
+  base.pathname !== "/" ||
+  base.username ||
+  base.password ||
+  base.search ||
+  base.hash
+)
+  throw new Error("Portal smoke is restricted to HTTPS loopback");
+if (process.env.COMPOSE_PROJECT_NAME !== "tomato-ci")
+  throw new Error("Use the disposable tomato-ci project");
+const suffix = randomUUID(),
+  password = "Disposable-" + randomUUID();
+const emails = Object.fromEntries(
+  ["admin", "restaurant", "customer", "rider"].map((role) => [
+    role,
+    role + "-" + suffix + "@example.test",
+  ]),
+);
+execFileSync(
+  "docker",
+  [
+    "compose",
+    "-f",
+    "compose.azure.yaml",
+    "-p",
+    "tomato-ci",
+    "exec",
+    "-T",
+    "api",
+    "node",
+    "dist/modules/accounts/provisionCli.js",
+  ],
+  {
+    input: JSON.stringify({
+      email: emails.admin,
+      display_name: "Test admin",
+      role: "admin",
+      password,
+    }),
+    stdio: ["pipe", "ignore", "inherit"],
+  },
+);
+const browser = await chromium.launch({ headless: true });
+const errors = [];
+async function createPage(opts = {}) {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 1440, height: 960 },
+    ...opts,
+  });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+  return page;
+}
+async function login(page, role) {
+  await page.goto(base.href + "app/login");
+  await page.getByLabel("Email", { exact: true }).fill(emails[role]);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in →" }).click();
+  await page.waitForURL("**/app/" + role, { timeout: 20000 });
+}
+async function noOverflow(page, width) {
+  await page.setViewportSize({ width, height: 844 });
+  assert.ok(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth + 1,
+    ),
+  );
+}
+try {
+  const admin = await createPage();
+  await login(admin, "admin");
+  const refreshCookie = (await admin.context().cookies()).find(cookie => cookie.name === "__Host-tomato_session");
+  assert.ok(refreshCookie?.httpOnly && refreshCookie.secure && refreshCookie.sameSite === "Strict");
+  await admin.getByRole("heading", { name: "Operations centre." }).waitFor();
+  for (const role of ["restaurant", "rider"]) {
+    await admin.getByLabel("Account type").selectOption(role);
+    await admin
+      .getByLabel("Display name")
+      .fill(role === "restaurant" ? "Fresh Kitchen" : "Test Rider");
+    await admin.getByLabel("Email", { exact: true }).fill(emails[role]);
+    await admin.getByLabel("Initial password").fill(password);
+    await admin.getByRole("button", { name: "Provision " + role }).click();
+    await admin
+      .getByText("was provisioned as " + role + ".", { exact: false })
+      .waitFor({ timeout: 20000 });
+  }
+  await noOverflow(admin, 390);
+  // A reload restores the real refresh session, and a foreign role URL is
+  // redirected to the server-verified role.
+  await admin.goto(base.href + "app/customer");
+  await admin.waitForURL("**/app/admin");
+  await admin.getByRole("heading", { name: "Operations centre." }).waitFor();
+  assert.equal(
+    await admin.evaluate(() => localStorage.length + sessionStorage.length),
+    0,
+  );
+  const restaurant = await createPage();
+  await login(restaurant, "restaurant");
+  await restaurant.getByLabel("Latitude", { exact: true }).fill("40.72");
+  await restaurant.getByLabel("Longitude", { exact: true }).fill("-74.01");
+  await restaurant.getByRole("button", { name: "Save pickup point" }).click();
+  await restaurant
+    .getByText("Saved.", { exact: true })
+    .waitFor({ timeout: 20000 });
+  await restaurant
+    .getByLabel("Item name")
+    .fill("Demo bowl " + suffix.slice(0, 5));
+  await restaurant.getByLabel("Price (units)").fill("5");
+  await restaurant.getByRole("button", { name: "Add menu item" }).click();
+  await restaurant
+    .getByText("Menu item added.", { exact: true })
+    .waitFor({ timeout: 20000 });
+  await noOverflow(restaurant, 390);
+  const rider = await createPage({
+    geolocation: { latitude: 40.72, longitude: -74.01 },
+    permissions: ["geolocation"],
+  });
+  await login(rider, "rider");
+  await rider.getByRole("button", { name: "Go online" }).click();
+  await rider
+    .locator(".metric")
+    .filter({ hasText: "Backend availability" })
+    .getByText("Online", { exact: true })
+    .waitFor({ timeout: 20000 });
+  await noOverflow(rider, 390);
+  const customer = await createPage({ viewport: { width: 390, height: 844 } });
+  await customer.goto(base.href + "app/login");
+  await customer
+    .getByRole("button", { name: "New customer? Create an account" })
+    .click();
+  await customer.getByLabel("Name", { exact: true }).fill("Test customer");
+  await customer.getByLabel("Email", { exact: true }).fill(emails.customer);
+  await customer.getByLabel("Password", { exact: true }).fill(password);
+  await customer
+    .getByRole("button", { name: "Create customer account" })
+    .click();
+  await customer.waitForURL("**/app/customer");
+  await customer.getByRole("button", { name: /Fresh Kitchen/ }).click();
+  await customer.getByRole("button", { name: /Add Demo bowl/ }).click();
+  await customer.getByLabel("Delivery latitude").fill("40.721");
+  await customer.getByLabel("Delivery longitude").fill("-74.011");
+  await customer.getByRole("button", { name: "Place order" }).click();
+  await customer
+    .getByText("Payment confirmation is required.", { exact: false })
+    .waitFor({ timeout: 20000 });
+  await customer.getByRole("button", { name: "Mock pay" }).click();
+  await restaurant
+    .getByRole("button", { name: "Accept", exact: true })
+    .click({ timeout: 20000 });
+  await restaurant
+    .getByRole("button", { name: "Mark ready" })
+    .click({ timeout: 20000 });
+  await rider
+    .getByRole("button", { name: "Accept", exact: true })
+    .click({ timeout: 30000 });
+  await rider
+    .getByRole("button", { name: "Confirm pickup" })
+    .click({ timeout: 20000 });
+  await customer.getByRole("button", { name: "Open", exact: true }).click();
+  await customer.getByRole("heading", { name: /Track order/ }).waitFor();
+  await rider
+    .getByRole("button", { name: "Confirm delivery" })
+    .click({ timeout: 20000 });
+  await customer
+    .locator(".order-row")
+    .getByText("Delivered", { exact: true })
+    .waitFor({ timeout: 20000 });
+  await customer.getByRole("button", { name: "Where is my order?" }).click();
+  await customer
+    .getByText(/Delivery is confirmed.*\(local\)/i)
+    .waitFor({ timeout: 20000 });
+  await noOverflow(customer, 390);
+  await rider.getByRole("button", { name: "Stop sharing" }).click();
+  await customer.getByRole("button", { name: "Sign out" }).click();
+  await customer.waitForURL("**/app/login");
+  assert.ok(!(await customer.context().cookies()).some(cookie => cookie.name === "__Host-tomato_session"));
+  await customer.goto(base.href + "app/customer");
+  await customer.waitForURL("**/app/login");
+  assert.deepEqual(errors, []);
+  console.log(
+    JSON.stringify({
+      result: "passed",
+      roles: 4,
+      orders_delivered: 1,
+      mobile_width: 390,
+      browser_errors: errors.length,
+    }),
+  );
+} finally {
+  await browser.close();
+}

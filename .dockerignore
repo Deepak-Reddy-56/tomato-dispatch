@@ -26,3 +26,6 @@ tmp
 Thumbs.db
 tests
 docs
+
+# Compiled React application
+public/portal/

@@ -11,7 +11,7 @@ certification.
 | Finding | Result / mitigation |
 | --- | --- |
 | Dependencies | The initial `npm audit --json` reported zero known npm advisories. All nine runtime and four development dependencies in that review had a use in the application/build/test workflow. The later dashboard adds one pinned development-only Playwright dependency for browser smoke tests; the production image still installs only runtime dependencies. Exact direct versions are now explicit and the lockfile is retained. |
-| Runtime compatibility | Node 24 is the supported runtime; development-only Node typings are aligned to 24. No runtime dependency version changed during the review. |
+| Runtime compatibility | Node 24 is the supported runtime; development-only Node typings are aligned to 24. No runtime dependency version changed during the review. The React application bundles build-only frontend dependencies and adds credential-backed login; see the [application identity and security boundaries](application.md#identity-and-sessions). |
 | Registry and installation | All resolved lock entries use the public npm registry. Use `npm ci`; CI rejects high/critical known advisories. An audit cannot detect all malicious, unpublished or OS-level vulnerabilities. |
 | Current Git tree | No committed live `.env`, SSH private keys, dependency folders, build output, private npm configuration or database dumps were identified. Keep `.env.example`, migrations, lockfile and sanitized benchmark evidence. |
 | History | Checked returned diffs for 18 commits for sensitive file paths and common private-key/token patterns. No matching real credential was identified. Pattern checks and available diffs cannot prove that no secret ever existed in every branch, fork or unreachable object. |

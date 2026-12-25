@@ -1,0 +1,499 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "./auth";
+import { json, money, short, titleCase, type Item, type Order } from "./api";
+import {
+  Empty,
+  ErrorText,
+  Metric,
+  OrderList,
+  Panel,
+  StatusAction,
+  useAction,
+} from "./components";
+
+type Restaurant = {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  has_menu: boolean;
+};
+type Tracking = {
+  status: string;
+  eta_minutes: number | null;
+  eta_status: string;
+  rider_location: { latitude: number; longitude: number } | null;
+};
+function TrackingPanel({
+  order,
+  onClose,
+}: {
+  order: Order;
+  onClose: () => void;
+}) {
+  const { api, token } = useAuth();
+  const result = useQuery({
+    queryKey: ["tracking", order.id],
+    queryFn: () => api<Tracking>("/api/orders/" + order.id + "/tracking"),
+    refetchInterval: 15000,
+  });
+  const [live, setLive] = useState<Tracking | null>(null),
+    [connection, setConnection] = useState("Connecting");
+  const [answer, setAnswer] = useState("");
+  const ask = useAction(async (question: string) => {
+    const response = await api<{ answer: string; mode: string }>(
+      "/api/support/ask",
+      json({ order_id: order.id, question }),
+    );
+    setAnswer(response.answer + " (" + response.mode + ")");
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    async function connect() {
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      if (controller.signal.aborted) return;
+      const attempt = new AbortController();
+      const signal = AbortSignal.any([controller.signal, attempt.signal]);
+      let timeout = setTimeout(() => attempt.abort(), 15000);
+      try {
+        const access = await token();
+        if (signal.aborted) return;
+        const response = await fetch("/api/orders/" + order.id + "/track", {
+          headers: {
+            Authorization: "Bearer " + access,
+            Accept: "text/event-stream",
+          },
+          signal,
+        });
+        if (!response.ok || !response.body)
+          throw new Error("Tracking unavailable");
+        reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!signal.aborted) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          clearTimeout(timeout);
+          timeout = setTimeout(() => attempt.abort(), 35000);
+          buffer += decoder.decode(chunk.value, { stream: true });
+          buffer = buffer.replaceAll("\r\n", "\n");
+          if (buffer.length > 262144)
+            throw new Error("Tracking event too large");
+          let index: number;
+          while ((index = buffer.indexOf("\n\n")) !== -1) {
+            const event = buffer.slice(0, index);
+            buffer = buffer.slice(index + 2);
+            const data = event
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trimStart())
+              .join("\n");
+            if (!data) continue;
+            const next = JSON.parse(data);
+            if (next.order_id !== order.id) continue;
+            setLive(next);
+            setConnection("Live");
+            if (["DELIVERED", "CANCELLED"].includes(next.status)) {
+              setConnection("Complete");
+              return;
+            }
+          }
+        }
+      } catch {
+        /* Authoritative snapshot polling remains active during reconnect. */
+      } finally {
+        clearTimeout(timeout);
+        await reader?.cancel().catch(() => {});
+      }
+      if (!controller.signal.aborted) {
+        setConnection("Reconnecting");
+        reconnect = setTimeout(connect, 3000);
+      }
+    }
+    void connect();
+    return () => {
+      controller.abort();
+      clearTimeout(reconnect);
+    };
+  }, [order.id, token]);
+  const state = live ?? result.data;
+  return (
+    <Panel
+      title={"Track order " + short(order.id)}
+      subtitle="Live updates from the dispatch service"
+    >
+      <div className="buttons">
+        <span
+          className={
+            "badge " +
+            (["Live", "Complete"].includes(connection) ? "green" : "amber")
+          }
+        >
+          {connection}
+        </span>
+        <button className="secondary" onClick={onClose}>
+          Close tracking
+        </button>
+      </div>
+      <ErrorText error={result.error} />
+      {state ? (
+        <>
+          <div className="metrics">
+            <Metric label="Status" value={titleCase(state.status)} />
+            <Metric
+              label="ETA"
+              value={
+                state.eta_minutes === null
+                  ? "Unavailable"
+                  : state.eta_minutes + " min"
+              }
+              detail={state.eta_status}
+            />
+          </div>
+          <div className="tracking-card">
+            <div className="location-dot" />
+            <div>
+              <b>Rider location</b>
+              <p>
+                {state.rider_location
+                  ? `${state.rider_location.latitude.toFixed(5)}, ${state.rider_location.longitude.toFixed(5)}`
+                  : "Waiting for an assigned rider with a fresh location."}
+              </p>
+            </div>
+          </div>
+        </>
+      ) : (
+        <Empty>Loading tracking…</Empty>
+      )}
+      <div className="buttons">
+        <button
+          className="secondary"
+          onClick={() => ask.mutate("Where is my order?")}
+          disabled={ask.isPending}
+        >
+          Where is my order?
+        </button>
+        <button
+          className="secondary"
+          onClick={() => ask.mutate("Why is it late?")}
+          disabled={ask.isPending}
+        >
+          Why is it late?
+        </button>
+      </div>
+      <ErrorText error={ask.error} />
+      {answer && (
+        <p className="callout" role="status">
+          {answer}
+        </p>
+      )}
+    </Panel>
+  );
+}
+export function Customer() {
+  const { api, account } = useAuth();
+  const client = useQueryClient();
+  const [restaurant, setRestaurant] = useState<Restaurant | null>(null),
+    [cart, setCart] = useState<Record<string, number>>({});
+  const [search, setSearch] = useState(""),
+    [cursor, setCursor] = useState<string | null>(null),
+    [selected, setSelected] = useState<Order | null>(null);
+  const [lat, setLat] = useState(""),
+    [lng, setLng] = useState(""),
+    [notice, setNotice] = useState("");
+  const idempotency = useRef<{ fingerprint: string; key: string } | null>(null);
+  const restaurants = useQuery({
+    queryKey: ["restaurants", cursor],
+    queryFn: () =>
+      api<{ restaurants: Restaurant[]; next: string | null }>(
+        "/api/portal/restaurants" + (cursor ? "?after=" + cursor : ""),
+      ),
+  });
+  const menu = useQuery({
+    queryKey: ["menu", restaurant?.id],
+    queryFn: () =>
+      api<{ items: Item[] }>("/api/restaurants/" + restaurant!.id + "/menu"),
+    enabled: !!restaurant,
+  });
+  const config = useQuery({
+    queryKey: ["portal-config"],
+    queryFn: () => api<{ mock_payments: boolean }>("/api/portal/config"),
+  });
+  const total =
+    menu.data?.items.reduce(
+      (sum, item) => sum + (cart[item.id] ?? 0) * item.price_cents,
+      0,
+    ) ?? 0;
+  const checkout = useAction(async () => {
+    if (!restaurant) throw new Error("Select a restaurant");
+    const body = {
+      restaurant_id: restaurant.id,
+      items: Object.entries(cart)
+        .filter(([, quantity]) => quantity > 0)
+        .map(([menu_item_id, quantity]) => ({ menu_item_id, quantity })),
+      delivery_location: { latitude: Number(lat), longitude: Number(lng) },
+    };
+    const fingerprint = JSON.stringify(body);
+    if (idempotency.current?.fingerprint !== fingerprint)
+      idempotency.current = { fingerprint, key: crypto.randomUUID() };
+    const order = await api<{ id: string }>("/api/orders", {
+      ...json(body),
+      headers: { "Idempotency-Key": idempotency.current.key },
+    });
+    idempotency.current = null;
+    setCart({});
+    setNotice(
+      "Order " + short(order.id) + " placed. Payment confirmation is required.",
+    );
+    await client.invalidateQueries({ queryKey: ["orders"] });
+  });
+  const pay = useAction((id: string) =>
+    api("/api/portal/orders/" + id + "/mock-payment", json({})),
+  );
+  function choose(next: Restaurant) {
+    setRestaurant(next);
+    setCart({});
+    setNotice("");
+  }
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (Object.values(cart).some((n) => n > 0)) checkout.mutate(undefined);
+  };
+  return (
+    <>
+      <div className="customer-hero">
+        <div>
+          <p className="eyebrow">YOUR NEXT MEAL</p>
+          <h1>
+            What sounds good,
+            <br />
+            {account?.display_name.split(" ")[0]}?
+          </h1>
+          <p>
+            Explore kitchens, build your order and follow it to your doorstep.
+          </p>
+        </div>
+        <span className="hero-mark" aria-hidden="true">
+          t.
+        </span>
+      </div>
+      <Panel
+        title="Explore restaurants"
+        subtitle="Registered kitchens with pickup coordinates"
+      >
+        <label className="search">
+          Filter this page
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Find a kitchen"
+          />
+        </label>
+        <ErrorText error={restaurants.error} />
+        {restaurants.isPending && <Empty>Loading kitchens…</Empty>}
+        <div className="restaurant-grid">
+          {restaurants.data?.restaurants
+            .filter((r) => r.name.toLowerCase().includes(search.toLowerCase()))
+            .map((r) => (
+              <button
+                key={r.id}
+                className={
+                  "restaurant-card " +
+                  (r.id === restaurant?.id ? "selected" : "")
+                }
+                onClick={() => choose(r)}
+              >
+                <span className="restaurant-letter">
+                  {r.name.slice(0, 1).toUpperCase()}
+                </span>
+                <div>
+                  <strong>{r.name}</strong>
+                  <small>{r.has_menu ? "View menu" : "Menu coming soon"}</small>
+                </div>
+                <span aria-hidden="true">→</span>
+              </button>
+            ))}
+        </div>
+        {restaurants.data?.restaurants.length === 0 && (
+          <Empty>No registered kitchens are available yet.</Empty>
+        )}
+        <div className="buttons">
+          <button
+            className="secondary"
+            disabled={!cursor}
+            onClick={() => setCursor(null)}
+          >
+            First page
+          </button>
+          <button
+            className="secondary"
+            disabled={!restaurants.data?.next}
+            onClick={() => setCursor(restaurants.data!.next)}
+          >
+            Next page
+          </button>
+        </div>
+      </Panel>
+      {restaurant && (
+        <div className="split">
+          <Panel title={restaurant.name + " menu"}>
+            <ErrorText error={menu.error} />
+            {menu.isPending && <Empty>Loading menu…</Empty>}
+            {menu.data?.items.length === 0 && (
+              <Empty>No active menu items.</Empty>
+            )}
+            {menu.data?.items.map((item) => (
+              <div className="menu-row" key={item.id}>
+                <div>
+                  <b>{item.name}</b>
+                  <small>{money(item.price_cents)}</small>
+                </div>
+                <div className="quantity">
+                  <button
+                    className="secondary"
+                    aria-label={"Remove " + item.name}
+                    disabled={!cart[item.id]}
+                    onClick={() =>
+                      setCart((current) => ({
+                        ...current,
+                        [item.id]: Math.max(0, (current[item.id] ?? 0) - 1),
+                      }))
+                    }
+                  >
+                    −
+                  </button>
+                  <span>{cart[item.id] ?? 0}</span>
+                  <button
+                    aria-label={"Add " + item.name}
+                    onClick={() =>
+                      setCart((current) => ({
+                        ...current,
+                        [item.id]: Math.min(100, (current[item.id] ?? 0) + 1),
+                      }))
+                    }
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            ))}
+          </Panel>
+          <Panel
+            title="Your cart"
+            subtitle="Prices confirmed by the backend at checkout"
+          >
+            <form className="form" onSubmit={submit}>
+              <div className="total">
+                <span>Estimated total</span>
+                <strong>{money(total)}</strong>
+              </div>
+              <div className="two">
+                <label>
+                  Delivery latitude
+                  <input
+                    type="number"
+                    step="any"
+                    min="-85"
+                    max="85"
+                    required
+                    value={lat}
+                    onChange={(event) => setLat(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Delivery longitude
+                  <input
+                    type="number"
+                    step="any"
+                    min="-180"
+                    max="180"
+                    required
+                    value={lng}
+                    onChange={(event) => setLng(event.target.value)}
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() =>
+                  navigator.geolocation?.getCurrentPosition(
+                    (p) => {
+                      setLat(String(p.coords.latitude));
+                      setLng(String(p.coords.longitude));
+                    },
+                    () =>
+                      setNotice(
+                        "Location unavailable; enter coordinates manually.",
+                      ),
+                    { timeout: 10000 },
+                  )
+                }
+              >
+                Use my location
+              </button>
+              <button
+                disabled={
+                  !Object.values(cart).some((n) => n > 0) || checkout.isPending
+                }
+              >
+                Place order
+              </button>
+              <ErrorText error={checkout.error} />
+            </form>
+          </Panel>
+        </div>
+      )}
+      {notice && (
+        <p role="status" className="callout">
+          {notice}
+        </p>
+      )}
+      {config.data?.mock_payments ? (
+        <p className="callout">
+          Evaluation checkout uses mock payments only. No money is charged.
+        </p>
+      ) : (
+        <p className="callout">
+          A real checkout provider has not been configured. New orders remain
+          unpaid until a valid signed payment arrives.
+        </p>
+      )}
+      <Panel
+        title="Your orders"
+        subtitle="Status and payment confirmations from the API"
+      >
+        <ErrorText error={pay.error} />
+        <OrderList
+          onSelect={setSelected}
+          action={(order) => (
+            <>
+              {config.data?.mock_payments &&
+                order.status === "PLACED" &&
+                order.payment_status !== "SUCCEEDED" && (
+                  <button
+                    disabled={pay.isPending}
+                    onClick={() => pay.mutate(order.id)}
+                  >
+                    Mock pay
+                  </button>
+                )}
+              {order.status === "PLACED" && (
+                <StatusAction order={order} status="CANCELLED" label="Cancel" />
+              )}
+            </>
+          )}
+        />
+      </Panel>
+      {selected && (
+        <TrackingPanel
+          key={selected.id}
+          order={selected}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </>
+  );
+}

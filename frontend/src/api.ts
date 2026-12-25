@@ -1,0 +1,64 @@
+export type Role = "customer" | "restaurant" | "rider" | "admin";
+export type Account = {
+  id: string;
+  role: Role;
+  email: string;
+  display_name: string;
+};
+export type Session = {
+  account: Account;
+  access_token: string;
+  expires_in: number;
+};
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export async function request<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const response = await fetch(path, {
+    ...options,
+    credentials: "same-origin",
+    signal: options.signal ?? AbortSignal.timeout(15000),
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new ApiError(
+      response.status,
+      payload?.error?.message ?? `Request failed (${response.status})`,
+    );
+  }
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+export const json = (body: unknown, method = "POST"): RequestInit => ({
+  method,
+  body: JSON.stringify(body),
+});
+export const money = (cents: number) => (cents / 100).toFixed(2) + " units";
+export const short = (id: string) => "#" + id.slice(0, 8);
+export const titleCase = (value: string) =>
+  value
+    .toLowerCase()
+    .replaceAll("_", " ")
+    .replace(/^./, (c) => c.toUpperCase());
+export type Order = {
+  id: string;
+  status: string;
+  payment_status: string;
+  total: number;
+  created_at: string;
+  assigned_rider_id: string | null;
+  restaurant_name: string;
+};
+export type OrderPage = { orders: Order[]; next: string | null };
+export type Item = { id: string; name: string; price_cents: number };

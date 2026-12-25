@@ -51,6 +51,8 @@ services:
       NODE_ENV: production
       DEPLOYMENT_PROFILE: evaluation
       ENABLE_EVAL_HOOKS: "true"
+      APP_PUBLIC_ORIGIN: https://${EVAL_DOMAIN:?Set the VM DNS hostname without a URL scheme}
+      ENABLE_CUSTOMER_SIGNUP: ${ENABLE_CUSTOMER_SIGNUP:-false}
       PORT: "3000"
       DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?Generate an independent hex password}@postgres:5432/tomato
       REDIS_URL: redis://redis:6379

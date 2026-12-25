@@ -12,6 +12,7 @@ jobs:
     env:
       EVAL_DOMAIN: localhost
       EVAL_BASE_URL: https://localhost
+      ENABLE_CUSTOMER_SIGNUP: "true"
       POSTGRES_PASSWORD: ci-eval-db-only
       JWT_SECRET: ci-only-azure-evaluation-fixture-not-a-deployment-secret
     steps:
@@ -55,6 +56,11 @@ jobs:
         env:
           CONFIRM_DEMO_UI_TEST: "true"
         run: npm run test:demo-ui
+      - name: Exercise signed-in journeys across all four application roles
+        env:
+          CONFIRM_PORTAL_UI_TEST: "true"
+          COMPOSE_PROJECT_NAME: tomato-ci
+        run: node scripts/portal-ui-smoke.mjs
       - name: Exercise concurrent riders through HTTPS with both bonus policies
         env:
           REMOTE_ORDERS: "30"
