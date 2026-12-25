@@ -40,7 +40,8 @@ It creates two synthetic orders at separate synthetic coordinates and checks:
 The CI stack is disposed after testing. The script never targets the shared
 public Azure service. Its elapsed time is not a production recovery-time
 guarantee. Do not run destructive recovery tests while evaluators or other
-users are accessing the public deployment. A full VM failure, multi-region
-disaster recovery, persistent volume loss and backup restoration are outside
-this single-VM test. The public deployment should be smoke-tested after
-reviewed code changes; never remove its named volumes.
+users are accessing the public deployment. Full VM failure, multi-region recovery and persistent volume loss are outside
+this single-VM fault-injection test. A separate Compose CI step creates and
+restores a logical PostgreSQL backup into a disposable database and compares
+order counts; see the [deployment backup guide](azure-deployment.md#5-private-database-backups-optional-operator-task).
+The public deployment should be smoke-tested after reviewed code changes; never remove its named volumes.

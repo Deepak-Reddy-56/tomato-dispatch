@@ -3,62 +3,135 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#11251f">
+  <meta name="theme-color" content="#f7f6f2">
+  <meta name="description" content="Run a real, simulated two-order delivery through Tomato Live's dispatch API, watch rider tracking, and inspect capacity and route decisions.">
+  <meta name="robots" content="noindex,nofollow">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Tomato Live | Dispatch control room">
+  <meta property="og:description" content="An interactive backend engineering evaluation: dispatch, capacity, route planning and live tracking.">
+  <meta property="og:image" content="https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/demo/preview.png">
+  <meta property="og:image:alt" content="Tomato Live branding and an illustrated schematic delivery route">
+  <meta name="twitter:card" content="summary_large_image">
   <title>Tomato Live — Dispatch control room</title>
+  <link rel="icon" href="/demo/icon.png" type="image/png">
   <link rel="stylesheet" href="/demo/style.css">
   <script type="module" src="/demo/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/" aria-label="Tomato Live home"><span class="brand-mark">T</span><span>tomato<span class="accent">.</span> <small>LIVE</small></span></a>
-    <div class="topright"><span id="health" class="health"><i></i> Checking API</span><a class="api-link" href="/docs" target="_blank" rel="noopener">API reference ↗</a></div>
-  </header>
-  <main>
-    <section class="hero">
-      <div><p class="eyebrow">EVALUATION ENVIRONMENT</p><h1>Dispatch control room<span class="accent">.</span></h1><p class="intro">Run two real orders, share a rider, and watch the delivery live.</p></div>
-      <button id="start" class="primary">Start demo <span>→</span></button>
+  <a href="#main" class="skip-link">Skip to dashboard</a>
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="Tomato Live overview">
+      <span class="brand-mark" aria-hidden="true">t<span>.</span></span>
+      <span>tomato<span class="brand-dot">.</span><small>LIVE DISPATCH</small></span>
+    </a>
+    <nav aria-label="Dashboard">
+      <a href="#overview" class="nav-home"><span aria-hidden="true">◫</span> Overview</a>
+      <a href="#route"><span aria-hidden="true">↝</span> Rider &amp; route</a>
+      <a href="#lifecycle"><span aria-hidden="true">☷</span> Orders</a>
+      <a href="#support"><span aria-hidden="true">◇</span> Support</a>
+      <a href="#diagnostics"><span aria-hidden="true">≈</span> Diagnostics</a>
+    </nav>
+    <div class="sidebar-end">
+      <div class="environment"><span class="indicator" aria-hidden="true"></span><div><strong>Evaluation only</strong><small>Synthetic orders &amp; mock payments</small></div></div>
+      <a class="side-link" href="/docs" target="_blank" rel="noopener">OpenAPI reference <span aria-hidden="true">↗</span></a>
+      <a class="side-link" href="https://github.com/Deepak-Reddy-56/tomato-dispatch" target="_blank" rel="noopener">GitHub source <span aria-hidden="true">↗</span></a>
+    </div>
+  </aside>
+  <main id="main" tabindex="-1">
+    <header class="page-top" id="overview">
+      <div class="breadcrumb">Tomato Live <span aria-hidden="true">/</span> Operations</div>
+      <span id="health" class="health" role="status"><i aria-hidden="true"></i><span id="health-text">Checking API</span></span>
+    </header>
+    <section class="hero" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Dispatch control room<span class="brand-dot">.</span></h1>
+        <p>Follow two orders from payment to delivery through the live backend.</p>
+      </div>
+      <div class="hero-actions">
+        <button id="start" class="button secondary">Create orders</button>
+        <button id="run" class="button primary">Run demo <span aria-hidden="true">→</span></button>
+      </div>
     </section>
-    <section class="metrics" aria-label="Session overview">
-      <article><span>Orders</span><strong id="metric-orders">0</strong><small>Created via order API</small></article>
-      <article><span>Rider capacity</span><strong id="metric-capacity">0 / 2</strong><small>Accepted active orders</small></article>
-      <article><span>Dispatch time</span><strong id="metric-dispatch">—</strong><small>READY to acceptance</small></article>
-      <article><span>Delivered</span><strong id="metric-delivered">0</strong><small>Confirmed by backend</small></article>
+    <section aria-label="Demo session metrics" class="metrics">
+      <article class="metric"><div class="metric-top"><span>Orders created</span><span class="metric-glyph" aria-hidden="true">☷</span></div><strong id="metric-orders">0</strong><small>Session orders</small></article>
+      <article class="metric"><div class="metric-top"><span>Rider capacity</span><span class="metric-glyph" aria-hidden="true">◉</span></div><strong id="metric-capacity">—</strong><div class="capacity-segments" id="capacity-bars" aria-hidden="true"><i></i><i></i></div><small id="capacity-caption">No rider allocated</small></article>
+      <article class="metric"><div class="metric-top"><span>Dispatch latency</span><span class="metric-glyph" aria-hidden="true">↗</span></div><strong id="metric-dispatch">—</strong><small>Mean client READY → accept</small></article>
+      <article class="metric"><div class="metric-top"><span>Delivered</span><span class="metric-glyph" aria-hidden="true">✓</span></div><strong id="metric-delivered">0</strong><small>Confirmed by order API / SSE</small></article>
     </section>
-    <section class="workspace">
-      <div class="panel routes">
-        <div class="panel-head"><div><h2>Live route</h2><p>Geographic estimate · not a road map</p></div><span class="pill" id="batch-badge">Checking policy</span></div>
+    <section class="workspace" aria-label="Dispatch and tracking">
+      <article class="panel routes" id="route">
+        <div class="panel-head"><div><h2>Live route</h2><p>Actual coordinates · geographic schematic</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
         <div class="map-wrap">
-          <canvas id="map" aria-label="Route preview of current rider coordinates, pickups and deliveries"></canvas>
-          <div class="map-key"><span><i class="green"></i> Rider</span><span><i class="orange"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
+          <canvas id="map" role="img" aria-label="Schematic route preview. Rider, pickup and delivery positions are summarized below."></canvas>
+          <div id="map-placeholder" class="map-empty"><span class="map-symbol" aria-hidden="true">↝</span><strong>No active route</strong><span>Create orders to initialize a simulated rider.</span></div>
+          <div class="map-status"><span class="indicator" aria-hidden="true"></span><span id="stream-status">Awaiting session</span></div>
+          <div class="map-key" aria-label="Route legend"><span><i class="green"></i> Rider</span><span><i class="red"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
         </div>
-        <div class="route-footer"><span id="route-description">Start a demo session to see the route.</span><strong id="route-distance">—</strong></div>
-        <ol id="stops" class="stops"></ol>
-      </div>
-      <div class="panel flow">
-        <div class="panel-head"><div><h2>Order lifecycle</h2><p>Customer, restaurant & rider actions</p></div></div>
+        <div class="route-summary">
+          <div><span class="label-text">Assigned rider</span><strong id="rider-identity">—</strong></div>
+          <div><span class="label-text">Remaining route</span><strong id="route-distance">—</strong></div>
+          <div><span class="label-text">Latest location</span><strong id="rider-location">—</strong></div>
+        </div>
+        <div class="subsection">
+          <div class="section-title"><h3>Planned stops</h3><span id="route-description" class="subtle">Awaiting accepted offers</span></div>
+          <ol id="stops" class="stops"><li class="empty">No route has been returned yet.</li></ol>
+        </div>
+        <div class="subsection offers-section">
+          <div class="section-title"><h3>Pending offers</h3><span id="offer-count" class="subtle">—</span></div>
+          <ul id="offers" class="offers"><li class="empty">No offers for this session.</li></ul>
+        </div>
+      </article>
+      <article class="panel flow" id="lifecycle">
+        <div class="panel-head"><div><h2>Order lifecycle</h2><p>Step through customer, restaurant and rider actions.</p></div><span id="phase-badge" class="pill neutral">Not started</span></div>
         <div class="step-controls">
-          <button id="prepare" disabled><span class="step-index">1</span><span>Pay & prepare orders<small>Signed mock payment · restaurant READY</small></span><b>→</b></button>
-          <button id="accept" disabled><span class="step-index">2</span><span>Accept rider offers<small>Async nearest / compatible route dispatch</small></span><b>→</b></button>
-          <button id="drive" disabled><span class="step-index">3</span><span>Drive planned route<small>Live location pings & delivery transitions</small></span><b>→</b></button>
+          <button id="prepare" disabled><span class="step-icon" aria-hidden="true">01</span><span>Pay &amp; prepare<small>Sign mock payments, mark orders READY</small></span><b data-step-state aria-hidden="true">→</b></button>
+          <button id="accept" disabled><span class="step-icon" aria-hidden="true">02</span><span>Accept offers<small>Reserve and confirm rider assignments</small></span><b data-step-state aria-hidden="true">→</b></button>
+          <button id="drive" disabled><span class="step-icon" aria-hidden="true">03</span><span>Drive route<small>Send pings, pick up and deliver</small></span><b data-step-state aria-hidden="true">→</b></button>
         </div>
-        <div id="notice" class="notice" role="status" aria-live="polite">Start the demo to create synthetic actors and two unpaid orders.</div>
-        <div id="orders" class="orders"><p class="empty">No orders yet.</p></div>
+        <div id="notice" class="notice" role="status" aria-live="polite">Choose Run demo for the full sequence, or Create orders to step through it yourself.</div>
+        <div class="order-list-header"><h3>Session orders</h3><span id="order-count" class="subtle">0 orders</span></div>
+        <div id="orders" class="orders"><div class="order-empty"><span aria-hidden="true">☷</span><strong>No orders yet</strong><p>Your order states, payments and ETAs appear here.</p></div></div>
+      </article>
+    </section>
+    <section class="bottom-grid" aria-label="Support and dispatch pressure">
+      <article class="panel support" id="support">
+        <div class="panel-head"><div><h2>Customer support</h2><p>Answers from the selected order’s data.</p></div><span id="support-mode" class="pill neutral">Not requested</span></div>
+        <div class="panel-body">
+          <label class="label-text" for="support-order">Order to inspect</label>
+          <select id="support-order" disabled><option>Select an order</option></select>
+          <div class="support-actions"><button id="where" class="button secondary" disabled>Where is my order?</button><button id="late" class="button secondary" disabled>Why is it late?</button></div>
+          <div id="answer" class="answer" role="status" aria-live="polite">Create an order to ask a question.</div>
+        </div>
+      </article>
+      <article class="panel surge">
+        <div class="panel-head"><div><h2>Dispatch pressure</h2><p>Latest bounded worker sample</p></div><span id="surge-badge" class="pill neutral">Checking policy</span></div>
+        <div class="panel-body">
+          <div id="surge-content" class="pressure-content" role="status">Waiting for a worker sample.</div>
+          <p class="footnote">Pressure widens the search radius when needed; it is not a pricing or traffic prediction.</p>
+        </div>
+      </article>
+    </section>
+    <section class="panel diagnostics" id="diagnostics">
+      <div class="panel-head"><div><h2>Session diagnostics</h2><p>Browser-observed API timings and real order events, not historical fleet metrics.</p></div><a class="text-link" href="https://github.com/Deepak-Reddy-56/tomato-dispatch/blob/main/docs/benchmark.md" target="_blank" rel="noopener">Benchmark evidence ↗</a></div>
+      <div class="diagnostic-grid">
+        <div class="diagnostic-metrics">
+          <div><span>JSON API requests</span><strong id="request-count">0</strong></div>
+          <div><span>Client HTTP P95</span><strong id="request-p95">—</strong></div>
+          <div><span>Request failures</span><strong id="request-errors">0</strong></div>
+          <div><span>Last rider ping</span><strong id="last-ping">—</strong></div>
+        </div>
+        <div class="activity-section"><h3>Activity</h3><ol id="activity" class="activity"><li class="empty">Session events will appear here.</li></ol></div>
       </div>
     </section>
-    <section class="bottom-grid">
-      <div class="panel support">
-        <div class="panel-head"><div><h2>Customer support</h2><p>Answers grounded in the selected order's data</p></div><span class="pill" id="support-mode">No request</span></div>
-        <label class="sr-only" for="support-order">Order</label><select id="support-order" disabled><option>Select an order</option></select>
-        <div class="support-actions"><button id="where" disabled>Where is my order?</button><button id="late" disabled>Why is it late?</button></div>
-        <div id="answer" class="answer" aria-live="polite">Create an order to ask a question.</div>
-      </div>
-      <div class="panel surge">
-        <div class="panel-head"><div><h2>Dispatch pressure</h2><p>Sampled due orders / available rider slots</p></div><span id="surge-badge" class="pill">Checking policy</span></div>
-        <div id="surge-content" class="answer" aria-live="polite">Waiting for a worker sample.</div>
-        <p class="footnote">High pressure widens the search radius; older orders retain priority. Not pricing or traffic prediction.</p>
-      </div>
-    </section>
-    <footer><span>Demo actors and mock payments only. Do not enter real customer information.</span><span>Fastify · PostgreSQL · Redis · SSE</span></footer>
+    <footer id="data-usage">
+      <details class="data-notice">
+        <summary>Demo data &amp; usage notice</summary>
+        <p>This is an engineering evaluation, not a real food delivery or payment service. Only synthetic actors, orders and simulated coordinates are created. No real names, addresses, card details or payments are requested.</p>
+        <p>The browser keeps short-lived actor tokens in memory, not cookies or local storage. This dashboard has no analytics, advertising trackers or third-party embeds. The backend retains synthetic fixtures for evaluation and logs request information; do not enter real customer information.</p>
+        <p>The support buttons send preset questions. If the operator later enables a model provider, the question is sent to that provider while order facts remain retrieved by server-side tools. The demo has no real purchases, subscriptions or refunds. Contact the repository maintainer through the GitHub source link for questions.</p>
+      </details>
+      <span>Fastify · PostgreSQL · Redis · SSE</span>
+    </footer>
   </main>
 </body>
 </html>

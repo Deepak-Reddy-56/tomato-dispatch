@@ -10,6 +10,10 @@ export async function registerDemoRoutes(app: FastifyInstance) {
     { route: "/", file: "index.html", type: "text/html; charset=utf-8" },
     { route: "/demo/style.css", file: "style.css", type: "text/css; charset=utf-8" },
     { route: "/demo/app.js", file: "app.js", type: "text/javascript; charset=utf-8" },
+    { route: "/demo/client.js", file: "client.js", type: "text/javascript; charset=utf-8" },
+    { route: "/demo/route-map.js", file: "route-map.js", type: "text/javascript; charset=utf-8" },
+    { route: "/demo/icon.png", file: "icon.png", type: "image/png" },
+    { route: "/demo/preview.png", file: "preview.png", type: "image/png" },
   ] as const;
   for (const asset of assets) {
     // Read once; no client-controlled filesystem paths.

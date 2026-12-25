@@ -30,7 +30,7 @@ it("does not register the evaluation actor hook when disabled", async () => {
 });
 
 it("does not expose demo assets or dispatch pressure when evaluation is disabled", async () => {
-  for (const url of ["/", "/demo/style.css", "/demo/app.js", "/api/eval/dispatch-policy"]) {
+  for (const url of ["/", "/demo/style.css", "/demo/app.js", "/demo/client.js", "/demo/route-map.js", "/demo/icon.png", "/demo/preview.png", "/api/eval/dispatch-policy"]) {
     const response = await app.inject({ method: "GET", url });
     assert.equal(response.statusCode, 404);
   }
