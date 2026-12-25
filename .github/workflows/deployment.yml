@@ -39,7 +39,15 @@ jobs:
           REMOTE_ORDERS: "30"
           REMOTE_RIDERS: "10"
           REMOTE_RATE: "10"
-        run: NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run load:eval
+          REMOTE_RUN_ID: "00000000-0000-4000-8000-000000000001"
+        run: |
+          NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run load:eval
+          docker compose -f compose.azure.yaml -p tomato-ci exec -T postgres \
+            psql -U tomato -d tomato -qAt -v ON_ERROR_STOP=1 \
+            -v run_id="$REMOTE_RUN_ID" -v expected_orders="$REMOTE_ORDERS" \
+            -f - < scripts/remote-audit.sql > /tmp/tomato-remote-audit.json
+          cat /tmp/tomato-remote-audit.json
+          node -e 'const a = require("/tmp/tomato-remote-audit.json"); if (!a.audit_passed) process.exit(1)'
       - name: Container logs on failure
         if: failure()
         run: docker compose -f compose.azure.yaml -p tomato-ci logs --tail=150

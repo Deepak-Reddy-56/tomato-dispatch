@@ -166,3 +166,68 @@ Raw JSON reports (no actor credentials or personal data):
 - [50,000 complete lifecycle orders](benchmarks/dispatch-50000.json)
 
 The full-volume test exercises payment verification, order state transitions, dispatch, capacity and location ingestion. It is compressed into 8m 20.8s, not an eight-hour soak test; tracking fanout, external model/routing calls, production-scale travel times and production network latency were not benchmarked. Redis counters show actual usage, but the test does not isolate Redis caching's impact versus an alternative design.
+
+
+## Public HTTPS endurance profile
+
+The remote runner uses the evaluation API only, with no database or JWT credentials on the load generator. The default `npm run load:eval` remains the 300-order, 100-rider, 3/s workload with a 120-second deadline. A longer actual-cloud test is useful for detecting resource growth, stale riders and sustained queue lag rather than extrapolating a short burst.
+
+### Measured Azure pilot (December 25, 2026)
+
+User-run public HTTPS workload with both route batching and surge-aware policies enabled, Azure 2-vCPU/4-GiB VM, 300 orders at 3/s and 100 moving riders:
+
+| Metric | Observed |
+| --- | ---: |
+| Delivered / assigned | 300 / 300 |
+| Workload / final HTTP audit elapsed | 109.25 / 116.76 s |
+| Client READY submitted to accepted P95 | 7,859 ms |
+| DB READY to first offer mean / P95 | 160 / 283 ms |
+| DB READY to accepted P95 | 6,508 ms |
+| Observed duplicate assignments | 0 |
+| Historical capacity violations (scoped database audit) | 0 |
+| Peak combined reservation/assignment load | 2 |
+
+The database timing and capacity audit were scoped to the most recent 300 orders at the pilot coordinates. Separate percentiles cannot be subtracted to isolate the network. The pilot passed; it is not an endurance result or a real delivery SLA.
+
+### Run a fifteen-minute paced workload
+
+Run from your laptop, on the isolated evaluation deployment. Do not run any other workload or demo simultaneously. If repeating against the same location, wait at least 60 seconds after the previous run's final rider ping and ensure no outstanding orders are left from a failed attempt.
+
+```powershell
+$env:EVAL_BASE_URL = "https://YOUR_ACTUAL_DNS_NAME"
+$env:CONFIRM_EVAL_SMOKE = "true"
+$env:REMOTE_ORDERS = "2700"
+$env:REMOTE_RIDERS = "100"
+$env:REMOTE_RATE = "3"
+$env:REMOTE_DEADLINE_SECONDS = "1020"
+$env:REMOTE_LAT = "12.60"
+$env:REMOTE_LNG = "77.60"
+npm run load:eval
+```
+
+This schedules 2,700 orders at 3/s over approximately 900 seconds (1.73 times the 8-hour average), with 120 seconds of workload headroom plus a separate final HTTP audit. It generates roughly five-second location pings and subsecond offer polls per rider, signs mock payments, advances each order and checks the final delivery and assigned rider. Synthetic delivery holds remain 100 ms. The runner prints a progress line every 30 seconds, arrival schedule lag, achieved producer rate, client READY-to-accept percentiles and sampled endpoint latencies/counts/failures. The `target_arrival_rate_met` field is diagnostic, not a correctness assertion. A passed run must still deliver every order with no detected client invariant violations.
+
+The default near coordinates are unchanged; the endurance profile uses a separate location from the Azure pilot. `REMOTE_ORDERS` supports up to 10,000; `REMOTE_DEADLINE_SECONDS` up to 3,000 to leave margin for one-hour actor JWT expiry and subsequent audit. It must accommodate the schedule plus at least ten seconds of drain time. Long audits on extremely slow connections may still outlast a token. A fresh run UUID is generated unless explicitly supplied via `REMOTE_RUN_ID`; never reuse one. No benchmark operation alters the dispatch policy. Fixtures are retained intentionally for audit.
+
+### Historical database audit for this run
+
+Copy the run ID from the client output. On the VM, pull the reviewed benchmark script changes (the containers need not be rebuilt for script-only changes) and run:
+
+```bash
+cd ~/tomato-dispatch
+git pull --ff-only origin main
+read -r -p "Run ID: " run_id
+sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval \
+  exec -T postgres psql -U tomato -d tomato -qAt -v ON_ERROR_STOP=1 \
+  -v run_id="$run_id" -v expected_orders=2700 -f - < scripts/remote-audit.sql
+```
+
+The query reads only order rows whose idempotency key carries that run UUID. It confirms exactly the expected number of paid, assigned, delivered orders and accepted offers; counts duplicate assignments, rider mismatches, expired offers and historical capacity violations; and reports database offer/accept percentiles. `audit_passed` must be true. Capacity is audited over the run's reservation/assignment intervals, not unrelated real customers; the environment must be isolated. GitHub Actions validates this exact audit against a short disposable HTTPS workload.
+
+While the test runs, use a separate VM SSH terminal to sample container resource use:
+
+```bash
+sudo docker stats --no-stream
+```
+
+Take samples at the start, middle and end. These are sampled readings, not a guaranteed peak or proof of an eight-hour SLA. Run results should be captured before making further dispatch tuning decisions. This profile has not yet been measured on the Azure deployment.
