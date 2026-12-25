@@ -230,4 +230,22 @@ While the test runs, use a separate VM SSH terminal to sample container resource
 sudo docker stats --no-stream
 ```
 
-Take samples at the start, middle and end. These are sampled readings, not a guaranteed peak or proof of an eight-hour SLA. Run results should be captured before making further dispatch tuning decisions. This profile has not yet been measured on the Azure deployment.
+Take samples at the start, middle and end. These are sampled readings, not a guaranteed peak or proof of an eight-hour SLA. Run results should be captured before making further dispatch tuning decisions. ### Measured Azure 15-minute workload (December 25, 2026)
+
+The public HTTPS endurance run (ID `ab15cd6c-8008-4561-8199-483be7130c2b`) completed at the requested 3 arrivals/s with 100 moving riders.
+
+| Measurement | Result |
+| --- | ---: |
+| Orders paid / assigned / delivered / accepted offers | 2,700 each |
+| Workload / HTTP audit elapsed | 903.14 / 916.37 s |
+| Total HTTP requests / failures | 127,558 / 0 |
+| Achieved producer rate / completed orders/s | 3 / 2.99 |
+| Arrival schedule lag P95 | 13.48 ms |
+| Client READY to accept P50 / P95 / P99 | 1,033 / 1,501 / 1,776 ms |
+| DB READY to first offer mean / P95 / P99 | 141 / 255 / 268 ms |
+| DB READY to accept P95 | 1,402 ms |
+| Historical duplicate assignments / rider mismatches / capacity violations | 0 / 0 / 0 |
+| Expired offers / peak rider load | 0 / 2 |
+| Rider location pings / offer polling requests | 15,817 / 90,129 |
+
+Every historical audit assertion passed. The seven high-volume API operation P95 values ranged from 121.03 ms (get order) to 199.52 ms (location ping). Post-run container memory was API 110.30 MiB, PostgreSQL 35.99 MiB, Redis 4.207 MiB, Caddy 14.25 MiB (approximately 164.75 MiB total). No in-run resource samples were recorded; these are **not** peak utilization. These synthetic 15-minute results do not establish an eight-hour SLA, actual travel times or sustained peak-hour capacity.
