@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { getRiderRoute } from "../dispatch/riderRouteService.js";
 import { Errors } from "../../utils/errors.js";
 import {
   acceptRiderOffer,
@@ -25,6 +26,15 @@ function assertOwnRiderPath(
 export async function registerRiderOfferRoutes(
   app: FastifyInstance,
 ): Promise<void> {
+  app.get("/api/riders/:id/route", {
+    preHandler: app.requireRole("rider"),
+    schema: { tags: ["Riders"], security: [{ bearerAuth: [] }],
+      params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
+  }, async request => {
+    const { id } = assertOwnRiderPath(request);
+    return getRiderRoute(id);
+  });
+
   app.get(
     "/api/riders/:id/offers",
     {

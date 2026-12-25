@@ -13,7 +13,8 @@
     "migrate": "node scripts/migrate.mjs",
     "simulate": "node --import tsx scripts/simulate.mjs",
     "benchmark": "node --import tsx scripts/benchmark.mjs",
-    "smoke:eval": "node scripts/remote-smoke.mjs"
+    "smoke:eval": "node scripts/remote-smoke.mjs",
+    "load:eval": "node scripts/remote-load.mjs"
   },
   "repository": {
     "type": "git",

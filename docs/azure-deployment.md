@@ -73,6 +73,8 @@ is not ready, check DNS, Azure firewall rules and Caddy logs:
 sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval logs --tail=100 caddy api
 ```
 
+Open the root HTTPS URL to run the live two-order dashboard when evaluation hooks are enabled.
+
 On a local Node.js 24 checkout of this repository, execute the API-only
 smoke test (PowerShell):
 
@@ -89,10 +91,41 @@ disposable fixture. Do not run it against a real customer database.
 Without an AI credential it uses the existing grounded local tool fallback;
 ETA is approximate without a configured road routing service.
 
+Run the evaluator-scale load test from the same local checkout and PowerShell session:
+
+```powershell
+npm run load:eval
+```
+
+The default workload creates 300 orders at 3/s with 100 moving riders,
+uses a two-minute workload deadline and confirms persisted delivery and
+assigned rider through authenticated HTTP reads. It reports p95 dispatch
+latency and client-observed invariants, not a historical SQL audit or
+real-world delivery capacity. Synthetic fixture records are retained.
+
 ## 4. Update and operations
 
 Pull only reviewed/merged changes and re-run `up -d --build --wait` with the
-same Compose project and unchanged private environment file. Named
+same Compose project and unchanged private environment file:
+
+```bash
+cd ~/tomato-dispatch
+git pull --ff-only origin main
+sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval config --quiet
+sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval up -d --build --wait
+sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval ps
+```
+
+Azure Compose enables route-aware batching and surge-aware dispatch by
+default. Set `ENABLE_ROUTE_BATCHING=false` or
+`ENABLE_SURGE_DISPATCH=false` in `.env.azure` and recreate the API if the
+nearest-only baseline is desired. If you have an authorized compatible model
+provider, configure `SUPPORT_API_KEY`, `SUPPORT_MODEL` and optionally
+`SUPPORT_API_BASE_URL` privately in that file, then rebuild/recreate the API.
+Verify `mode: model` in the smoke response. No provider is provisioned by
+this stack and no secrets should be shared in chat or GitHub.
+
+Named
 volumes preserve the PostgreSQL database, Redis AOF, and TLS certificate
 data across normal updates; never use `down -v` on the evaluation VM.
 Use `sudo docker stats --no-stream` to check resource use and age/latency

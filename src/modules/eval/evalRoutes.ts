@@ -1,5 +1,6 @@
 import { limitRequests } from "../../plugins/rateLimit.js";
 import type { FastifyInstance } from "fastify";
+import { getSurgeSample } from "../dispatch/surgeService.js";
 import { env } from "../../config/env.js";
 import { createEvalActors } from "./evalService.js";
 import { evalActorsSchema } from "./evalSchema.js";
@@ -10,6 +11,13 @@ export async function registerEvalRoutes(app: FastifyInstance): Promise<void> {
   }
 
   app.log.warn("Evaluation actor-creation hook is enabled");
+
+  // Isolated synthetic evaluation only. Aggregate sampled demand, not order IDs,
+  // exact coordinates, rider identities or public production telemetry.
+  app.get("/api/eval/dispatch-policy", {
+    schema: { tags: ["Evaluation"] },
+  }, async () => ({ route_batching: env.ENABLE_ROUTE_BATCHING,
+    surge_dispatch: env.ENABLE_SURGE_DISPATCH, surge_sample: getSurgeSample() }));
 
   app.post(
     "/api/eval/actors",

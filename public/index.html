@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#11251f">
+  <title>Tomato Live — Dispatch control room</title>
+  <link rel="stylesheet" href="/demo/style.css">
+  <script type="module" src="/demo/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Tomato Live home"><span class="brand-mark">T</span><span>tomato<span class="accent">.</span> <small>LIVE</small></span></a>
+    <div class="topright"><span id="health" class="health"><i></i> Checking API</span><a class="api-link" href="/docs" target="_blank" rel="noopener">API reference ↗</a></div>
+  </header>
+  <main>
+    <section class="hero">
+      <div><p class="eyebrow">EVALUATION ENVIRONMENT</p><h1>Dispatch control room<span class="accent">.</span></h1><p class="intro">Run two real orders, share a rider, and watch the delivery live.</p></div>
+      <button id="start" class="primary">Start demo <span>→</span></button>
+    </section>
+    <section class="metrics" aria-label="Session overview">
+      <article><span>Orders</span><strong id="metric-orders">0</strong><small>Created via order API</small></article>
+      <article><span>Rider capacity</span><strong id="metric-capacity">0 / 2</strong><small>Accepted active orders</small></article>
+      <article><span>Dispatch time</span><strong id="metric-dispatch">—</strong><small>READY to acceptance</small></article>
+      <article><span>Delivered</span><strong id="metric-delivered">0</strong><small>Confirmed by backend</small></article>
+    </section>
+    <section class="workspace">
+      <div class="panel routes">
+        <div class="panel-head"><div><h2>Live route</h2><p>Geographic estimate · not a road map</p></div><span class="pill" id="batch-badge">Checking policy</span></div>
+        <div class="map-wrap">
+          <canvas id="map" aria-label="Route preview of current rider coordinates, pickups and deliveries"></canvas>
+          <div class="map-key"><span><i class="green"></i> Rider</span><span><i class="orange"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
+        </div>
+        <div class="route-footer"><span id="route-description">Start a demo session to see the route.</span><strong id="route-distance">—</strong></div>
+        <ol id="stops" class="stops"></ol>
+      </div>
+      <div class="panel flow">
+        <div class="panel-head"><div><h2>Order lifecycle</h2><p>Customer, restaurant & rider actions</p></div></div>
+        <div class="step-controls">
+          <button id="prepare" disabled><span class="step-index">1</span><span>Pay & prepare orders<small>Signed mock payment · restaurant READY</small></span><b>→</b></button>
+          <button id="accept" disabled><span class="step-index">2</span><span>Accept rider offers<small>Async nearest / compatible route dispatch</small></span><b>→</b></button>
+          <button id="drive" disabled><span class="step-index">3</span><span>Drive planned route<small>Live location pings & delivery transitions</small></span><b>→</b></button>
+        </div>
+        <div id="notice" class="notice" role="status" aria-live="polite">Start the demo to create synthetic actors and two unpaid orders.</div>
+        <div id="orders" class="orders"><p class="empty">No orders yet.</p></div>
+      </div>
+    </section>
+    <section class="bottom-grid">
+      <div class="panel support">
+        <div class="panel-head"><div><h2>Customer support</h2><p>Answers grounded in the selected order's data</p></div><span class="pill" id="support-mode">No request</span></div>
+        <label class="sr-only" for="support-order">Order</label><select id="support-order" disabled><option>Select an order</option></select>
+        <div class="support-actions"><button id="where" disabled>Where is my order?</button><button id="late" disabled>Why is it late?</button></div>
+        <div id="answer" class="answer" aria-live="polite">Create an order to ask a question.</div>
+      </div>
+      <div class="panel surge">
+        <div class="panel-head"><div><h2>Dispatch pressure</h2><p>Sampled due orders / available rider slots</p></div><span id="surge-badge" class="pill">Checking policy</span></div>
+        <div id="surge-content" class="answer" aria-live="polite">Waiting for a worker sample.</div>
+        <p class="footnote">High pressure widens the search radius; older orders retain priority. Not pricing or traffic prediction.</p>
+      </div>
+    </section>
+    <footer><span>Demo actors and mock payments only. Do not enter real customer information.</span><span>Fastify · PostgreSQL · Redis · SSE</span></footer>
+  </main>
+</body>
+</html>

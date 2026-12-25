@@ -13,6 +13,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY database ./database
+COPY public ./public
 COPY scripts/migrate.mjs ./scripts/migrate.mjs
 USER node
 EXPOSE 3000
