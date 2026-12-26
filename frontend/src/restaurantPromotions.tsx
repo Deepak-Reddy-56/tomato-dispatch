@@ -22,7 +22,7 @@ export function RestaurantPromotions({ items }: { items: Item[] }) {
   return <Panel id="promotions" title="Menu promotions" subtitle="Publish a time-limited discount. Checkout applies it automatically until expiry.">
     {items.length ? <form className="form" onSubmit={submit}>
       <label>Menu item
-        <select value={itemId} onChange={event=>setItemId(event.target.value)} required>
+        <select aria-label="Menu item" value={itemId} onChange={event=>setItemId(event.target.value)} required>
           <option value="">Choose an item</option>
           {items.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
