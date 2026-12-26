@@ -230,6 +230,17 @@ try {
     .click({ timeout: 20000 });
   await customer.getByRole("button", { name: "Open", exact: true }).click();
   await customer.getByRole("heading", { name: /Track order/ }).waitFor();
+  // Playwright's stationary mock fix can age during the sold-out/restore steps.
+  // Actually simulate arrival, and require a fresh accepted GPS ping before
+  // requesting the proximity-checked handoff. Never bypass server validation.
+  await rider.bringToFront();
+  const arrival = rider.waitForResponse(response => {
+    if (!response.url().endsWith("/location") || response.request().method() !== "POST" || response.status() !== 204) return false;
+    const position = response.request().postDataJSON();
+    return position.latitude === 40.721 && position.longitude === -74.011 && position.fix_age_ms < 20000;
+  }, { timeout: 20000 });
+  await rider.context().setGeolocation({ latitude: 40.721, longitude: -74.011, accuracy: 10 });
+  await arrival;
   await rider
     .getByRole("button", { name: "Request delivery confirmation" })
     .click({ timeout: 20000 });
