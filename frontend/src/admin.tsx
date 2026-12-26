@@ -11,7 +11,7 @@ type Summary = {
 };
 type Application = { id: string; display_name: string; email: string };
 
-export function Admin() {
+export function Admin({ section }: { section: string }) {
   const { api } = useAuth();
   const summary = useQuery({
     queryKey: ["admin-summary"],
@@ -29,15 +29,15 @@ export function Admin() {
   const orders = summary.data?.orders;
   const total = orders?.reduce((sum, row) => sum + row.count, 0);
   return <>
-    <ErrorText error={summary.error} />
+    {section === "overview" && <><ErrorText error={summary.error} />
     <div className="metrics four" id="overview">
       <Metric label="Customers" value={counts ? (counts.find(c => c.role === "customer")?.count ?? 0) : "—"} />
       <Metric label="Restaurants" value={counts ? (counts.find(c => c.role === "restaurant")?.count ?? 0) : "—"} detail="Includes pending applications" />
       <Metric label="Riders" value={counts ? (counts.find(c => c.role === "rider")?.count ?? 0) : "—"} />
       <Metric label="Delivered orders" value={orders ? (orders.find(o => o.status === "DELIVERED")?.count ?? 0) : "—"} />
     </div>
-    <div className="split">
-      <Panel title="Restaurant applications" subtitle="Approve partners before they can access their kitchen." id="applications">
+    </>}
+    {section === "applications" && <Panel title="Restaurant applications" subtitle="Approve partners before they can access their kitchen." id="applications">
         <ErrorText error={applications.error} />
         <ErrorText error={approve.error} />
         {applications.isPending ? <Empty>Loading applications…</Empty> :
@@ -51,15 +51,14 @@ export function Admin() {
           <button className="secondary" disabled={!cursor} onClick={() => setCursor(null)}>First page</button>
           <button className="secondary" disabled={!applications.data?.next} onClick={() => setCursor(applications.data!.next)}>Next page</button>
         </div>}
-      </Panel>
-      <Panel title="Order distribution" subtitle="Application orders, excluding synthetic evaluation actors">
+      </Panel>}
+      {section === "overview" && <Panel title="Order distribution" subtitle="Application orders, excluding synthetic evaluation actors">
         {!orders ? <Empty>Loading counts…</Empty> : !orders.length ? <Empty>No application orders yet.</Empty> :
           <div className="distribution">{orders.map(row => <div key={row.status}>
             <div className="distribution-label"><span>{titleCase(row.status)}</span><strong>{row.count}</strong></div>
             <progress aria-label={titleCase(row.status)} value={row.count} max={total || 1} />
           </div>)}</div>}
-      </Panel>
-    </div>
-    <Panel title="Application orders" id="orders" subtitle="Read-only operational view of real application accounts"><OrderList /></Panel>
+      </Panel>}
+    {section === "orders" && <Panel title="Application orders" id="orders" subtitle="Read-only operational view of real application accounts"><OrderList /></Panel>}
   </>;
 }

@@ -29,13 +29,14 @@ export async function registerRestaurantRoutes(
     async request => {
       const { id } = paramsSchema.parse(request.params);
       const result = await pool.query<MenuRow>(
-        `SELECT id,name,price_cents,discount_percent,discount_ends_at,available FROM menu_items
-         WHERE restaurant_id=$1 AND active AND ($3::boolean OR available)
+        `SELECT m.id,m.name,m.price_cents,m.discount_percent,m.discount_ends_at,m.available,p.revision AS photo_revision FROM menu_items m
+         LEFT JOIN menu_item_photos p ON p.menu_item_id=m.id
+         WHERE m.restaurant_id=$1 AND m.active AND ($3::boolean OR m.available)
            AND (NOT $2::boolean OR EXISTS (
              SELECT 1 FROM account_credentials c
              WHERE c.actor_id=$1 AND c.approval_status='approved'
            ))
-         ORDER BY id`, [id, request.user.role === "customer" && Boolean(request.user.sid), Boolean(request.user.sid)],
+         ORDER BY m.id`, [id, request.user.role === "customer" && Boolean(request.user.sid), Boolean(request.user.sid)],
       );
       const now = Date.now();
       const ownMenu = request.user.role === "restaurant" && request.user.sub === id;

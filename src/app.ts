@@ -1,3 +1,4 @@
+import { registerMenuPhotoRoutes } from "./modules/restaurants/menuPhotoRoutes.js";
 
 import { env } from "./config/env.js";
 import Fastify from "fastify";
@@ -85,6 +86,7 @@ export async function buildApp(options: { logger?: boolean } = {}) {
     await registerRiderOfferRoutes(app);
     await registerRestaurantRoutes(app);
     await registerRestaurantCommerceRoutes(app);
+    await registerMenuPhotoRoutes(app);
     await registerEvalRoutes(app);
     await registerDemoRoutes(app);
     await registerSupportRoutes(app);

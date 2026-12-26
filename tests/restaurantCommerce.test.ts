@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import sharp from "sharp";
 import type { HTTPMethods } from "fastify";
 
 process.env.NODE_ENV = "test";
@@ -80,10 +81,17 @@ test("catalog promotions are tenant-scoped, immutable at checkout and reflected 
   const place = (payload: object, idempotency = randomUUID()) =>
     request("POST", "/api/orders", customer.token, payload, 201, { "idempotency-key": idempotency });
   const order = await place(orderRequest, key);
+  await request("GET", "/api/portal/orders/"+order.id+"/receipt", customer.token, undefined, 404);
   assert.equal(order.total, 1602);
   const line = (await pool.query("SELECT base_unit_price_cents,unit_price_cents FROM order_items WHERE order_id=$1", [order.id])).rows[0];
   assert.deepEqual(line, { base_unit_price_cents: 1001, unit_price_cents: 801 });
   await request("POST", "/api/portal/orders/"+order.id+"/mock-payment", customer.token, {});
+  const receipt = await request("GET", "/api/portal/orders/"+order.id+"/receipt", customer.token);
+  assert.equal(receipt.total, 1602);
+  assert.deepEqual(receipt.items, [{ name:"Discount bowl",quantity:2,unit_price_cents:801,base_unit_price_cents:1001 }]);
+  const stranger = await actor("customer");
+  await request("GET", "/api/portal/orders/"+order.id+"/receipt", stranger.token, undefined, 404);
+  await request("GET", "/api/portal/orders/"+order.id+"/receipt", a.token, undefined, 403);
   // This test isolates reporting from the dispatch state machine. The browser
   // smoke separately exercises the real paid order through customer handoff.
   await pool.query("UPDATE orders SET status='DELIVERED' WHERE id=$1", [order.id]);
@@ -201,4 +209,35 @@ test("temporary availability is scoped, removes deals, rejects stale checkout an
   await request("DELETE", promotion, restaurant.token);
   await request("PUT", availability, restaurant.token, { available: true });
   assert.equal((await place(201)).total, 25000);
+});
+
+test("menu photos are owner-scoped, re-encoded, replaceable and public only through the current revision", async () => {
+  const a = await actor("restaurant"), b = await actor("restaurant"), customer = await actor("customer");
+  const item = await request("POST", "/api/portal/menu", a.token, {name:"Photo bowl",price_cents:500},201);
+  const path = "/api/portal/menu/"+item.id+"/photo";
+  const png = await sharp({create:{width:30,height:30,channels:3,background:"#be3228"}}).png().toBuffer();
+  const upload = (token: string, body: Buffer, type = "image/png") => app.inject({
+    method:"PUT",url:path,payload:body,headers:{authorization:"Bearer "+token,"content-type":type},
+  });
+  assert.equal((await upload(b.token,png)).statusCode,404);
+  assert.equal((await upload(customer.token,png)).statusCode,403);
+  assert.equal((await upload(a.token,Buffer.from("bad"))).statusCode,400);
+  assert.equal((await upload(a.token,png,"image/jpeg")).statusCode,400);
+  const first = await upload(a.token,png);
+  assert.equal(first.statusCode,200,first.body);
+  const old = first.json().photo_url;
+  const fetched = await app.inject({method:"GET",url:old});
+  assert.equal(fetched.statusCode,200);
+  assert.equal(fetched.headers["content-type"],"image/webp");
+  assert.equal((await sharp(fetched.rawPayload).metadata()).format,"webp");
+  const menu = await request("GET","/api/restaurants/"+a.id+"/menu",customer.token);
+  assert.equal(menu.items.find((i:{id:string})=>i.id===item.id).photo_url,old);
+  const second = await upload(a.token,png);
+  assert.equal(second.statusCode,200);
+  const current = second.json().photo_url;
+  assert.notEqual(old,current);
+  assert.equal((await app.inject({method:"GET",url:old})).statusCode,404);
+  await request("DELETE",path,b.token,undefined,404);
+  await request("DELETE",path,a.token,undefined,204);
+  assert.equal((await app.inject({method:"GET",url:current})).statusCode,404);
 });

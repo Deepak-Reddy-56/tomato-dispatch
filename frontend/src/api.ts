@@ -79,6 +79,7 @@ export type Item = {
   name: string;
   price_cents: number;
   available: boolean;
+  photo_url?: string | null;
   base_price_cents?: number;
   promotion?: Promotion | null;
 };

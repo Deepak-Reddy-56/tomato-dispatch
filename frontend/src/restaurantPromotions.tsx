@@ -7,6 +7,7 @@ import { Empty, ErrorText, Panel, useAction } from "./components";
 export function RestaurantPromotions({ items }: { items: Item[] }) {
   const { api } = useAuth();
   const [itemId,setItemId] = useState("");
+  const [search,setSearch] = useState("");
   const [discount,setDiscount] = useState("10");
   const [hours,setHours] = useState("24");
   const publish = useAction(async () =>
@@ -23,10 +24,11 @@ export function RestaurantPromotions({ items }: { items: Item[] }) {
   }
   return <Panel id="promotions" title="Menu promotions" subtitle="Publish a time-limited discount. Checkout applies it automatically until expiry.">
     {available.length ? <form className="form" onSubmit={submit}>
+      <label>Find menu item<input placeholder="Search available items" value={search} onChange={event=>setSearch(event.target.value)}/></label>
       <label>Menu item
         <select aria-label="Menu item" value={selected ? itemId : ""} onChange={event=>setItemId(event.target.value)} required>
           <option value="">Choose an item</option>
-          {available.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+          {available.filter(item=>item.id === itemId || item.name.toLowerCase().includes(search.toLowerCase())).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
       <div className="two">

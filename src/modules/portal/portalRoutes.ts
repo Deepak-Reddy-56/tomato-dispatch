@@ -7,6 +7,7 @@ import { env } from "../../config/env.js";
 import { requireApplicationSession } from "../accounts/sessionService.js";
 import { accountForActor } from "../accounts/accountService.js";
 import { Errors, AppError } from "../../utils/errors.js";
+import { photoUrl } from "../restaurants/photoUrl.js";
 import { limitRequests } from "../../plugins/rateLimit.js";
 
 const tag = { tags: ["Application"], security: [{ bearerAuth: [] }] };
@@ -72,9 +73,7 @@ async function registerAssets(app: FastifyInstance) {
           .send(asset.data);
       }
       if (
-        !["", "login", "customer", "restaurant", "rider", "admin"].includes(
-          path.replace(/\/$/, ""),
-        )
+        !/^(?:|login|customer(?:\/(?:explore|deals|menu|cart|orders|support|receipt\/[0-9a-f-]{36}))?|restaurant(?:\/(?:orders|menu|promotions|analytics|pickup))?|rider(?:\/(?:shift|offers|route|orders))?|admin(?:\/(?:overview|applications|orders))?)\/?$/.test(path)
       )
         throw Errors.notFound("Page");
       if (!index)
@@ -111,19 +110,37 @@ export async function registerPortalRoutes(app: FastifyInstance) {
       const { rows } = await pool.query(
         `SELECT c.actor_id AS id,c.display_name AS name,l.latitude,l.longitude,
          (l.restaurant_id IS NOT NULL) AS pickup_ready,
+         featured.menu_item_id AS featured_item_id,featured.revision AS featured_revision,
          EXISTS(SELECT 1 FROM menu_items m WHERE m.restaurant_id=c.actor_id AND m.active AND m.available) AS has_menu
        FROM account_credentials c JOIN actors a ON a.id=c.actor_id
        LEFT JOIN restaurant_locations l ON l.restaurant_id=c.actor_id
+       LEFT JOIN LATERAL (
+         SELECT p.menu_item_id,p.revision FROM menu_item_photos p
+         JOIN menu_items m ON m.id=p.menu_item_id
+         WHERE m.restaurant_id=c.actor_id AND m.active AND m.available ORDER BY m.id LIMIT 1
+       ) featured ON true
        WHERE a.role='restaurant' AND c.approval_status='approved' AND ($1::uuid IS NULL OR c.actor_id>$1)
        ORDER BY c.actor_id LIMIT $2`,
         [after ?? null, limit + 1],
       );
       return {
-        restaurants: rows.slice(0, limit),
+        restaurants: rows.slice(0, limit).map(({featured_item_id,featured_revision,...restaurant}) => ({...restaurant,featured_photo_url:photoUrl(featured_item_id,featured_revision)})),
         next: rows.length > limit ? rows[limit - 1].id : null,
       };
     },
   );
+  app.get("/api/portal/restaurants/:id", { preHandler: app.requireRole("customer"), schema: tag }, async request => {
+    requireApplicationSession(request.user);
+    const { id } = idSchema.parse(request.params);
+    const { rows: [restaurant] } = await pool.query(
+      `SELECT c.actor_id AS id,c.display_name AS name,
+          EXISTS(SELECT 1 FROM restaurant_locations l WHERE l.restaurant_id=c.actor_id) AS pickup_ready,
+          EXISTS(SELECT 1 FROM menu_items m WHERE m.restaurant_id=c.actor_id AND m.active AND m.available) AS has_menu
+       FROM account_credentials c JOIN actors a ON a.id=c.actor_id
+       WHERE c.actor_id=$1 AND a.role='restaurant' AND c.approval_status='approved'`, [id]);
+    if (!restaurant) throw Errors.notFound("Restaurant");
+    return restaurant;
+  });
   app.get(
     "/api/portal/orders",
     { preHandler: app.authenticate, schema: tag },
@@ -207,6 +224,22 @@ export async function registerPortalRoutes(app: FastifyInstance) {
       return reply.code(201).send(item);
     },
   );
+  app.get("/api/portal/orders/:id/receipt", {
+    preHandler: app.requireRole("customer"), schema: tag,
+  }, async request => {
+    requireApplicationSession(request.user);
+    const { id } = idSchema.parse(request.params);
+    const { rows: [receipt] } = await pool.query(
+      `SELECT o.id,o.created_at,o.total_cents AS total,o.status,r.display_name AS restaurant_name,
+          (SELECT json_agg(json_build_object('name',i.item_name,'quantity',i.quantity,
+            'unit_price_cents',i.unit_price_cents,'base_unit_price_cents',i.base_unit_price_cents) ORDER BY i.id)
+           FROM order_items i WHERE i.order_id=o.id) AS items
+       FROM orders o JOIN account_credentials r ON r.actor_id=o.restaurant_id
+       WHERE o.id=$1 AND o.customer_id=$2 AND o.payment_status='SUCCEEDED'`,
+      [id, request.user.sub]);
+    if (!receipt) throw Errors.notFound("Paid receipt");
+    return receipt;
+  });
   // Payment is deliberately a mock only in the isolated evaluation profile.
   // The browser never receives a signing key. Even the mock calls the existing
   // signed webhook; production has no route to simulate a payment.

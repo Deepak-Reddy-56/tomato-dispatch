@@ -98,3 +98,11 @@ erDiagram
 The 50,000-order/day assumption is an arrival-rate target, not a claim of
 real-world fleet throughput. Benchmark results and synthetic lifecycle
 limitations are explicitly recorded in [docs/benchmark.md](docs/benchmark.md).
+
+## Application presentation and photo storage
+
+- Migration 022 introduces `menu_item_photos(menu_item_id PK/FK, revision, webp, updated_at)`. A bounded WebP bytea stays separate from ordering rows; catalog queries project only revision/URLs, never binary data. Replacement updates the same row; deletion cascades with the menu item.
+- Raw image upload is encapsulated in a Fastify plugin with a 2 MiB body limit, active application session and owner predicate before decoding, two concurrent sharp/libvips conversions per API process, capped pixel count/output, metadata stripping and rate limiting. Parameterized owner-scoped writes repeat the ownership check. Public reads require an approved restaurant and active menu item plus the current revision. API responses remain no-store, so removed images do not remain cacheable.
+- PostgreSQL is a pragmatic durable store for this small evaluation deployment, with existing backup/restore coverage. At larger catalog scale, migrate image bytes to private object storage with CDN delivery, upload quotas and lifecycle policies; keep ownership and version metadata in PostgreSQL. This avoids mixing large binary data with the dispatch hot path.
+- Customer receipts use a separate owner-scoped paid-order SQL read model with immutable sale line snapshots. The mandatory evaluator order/menu shapes and dispatch transaction semantics remain unchanged.
+- The React portal uses one mounted role workspace across task routes. Rider GPS lifetime is tied to the role session, not individual routes; customer cart remains in memory during navigation. Route refresh uses the existing same-origin SPA asset allowlist. Only static same-origin CSS and images are loaded.

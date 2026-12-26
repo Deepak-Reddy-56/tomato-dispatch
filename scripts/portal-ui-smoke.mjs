@@ -126,8 +126,10 @@ try {
   await restaurant.getByLabel("Password", { exact: true }).fill(password);
   await restaurant.getByRole("button", { name: "Sign in", exact: true }).click();
   await restaurant.getByRole("alert").filter({ hasText: "awaiting administrator approval" }).waitFor();
+  await admin.getByRole("link",{name:"Applications",exact:true}).click();
   await admin.locator(".application-row").filter({ hasText: emails.restaurant }).getByRole("button", { name: "Approve" }).click({ timeout: 20000 });
   await admin.getByText("Restaurant approved.", { exact: true }).waitFor();
+  await admin.getByLabel("Account and session").click();
   await admin.getByRole("button", {name:"Sign out",exact:true}).click();
   await admin.waitForURL("**/app/login");
   await login(admin, "admin", false);
@@ -142,12 +144,14 @@ try {
     0,
   );
   await login(restaurant, "restaurant", false);
+  await restaurant.getByRole("link",{name:"Pickup location",exact:true}).click();
   await restaurant.getByLabel("Latitude", { exact: true }).fill("40.72");
   await restaurant.getByLabel("Longitude", { exact: true }).fill("-74.01");
   await restaurant.getByRole("button", { name: "Save pickup point" }).click();
   await restaurant
     .getByText("Saved.", { exact: true })
     .waitFor({ timeout: 20000 });
+  await restaurant.getByRole("link",{name:"Menu",exact:true}).click();
   await restaurant
     .getByLabel("Item name")
     .fill("Demo bowl " + suffix.slice(0, 5));
@@ -156,6 +160,11 @@ try {
   await restaurant
     .getByText("Menu item added.", { exact: true })
     .waitFor({ timeout: 20000 });
+  const photoItem = restaurant.locator(".availability-row").filter({ hasText: "Demo bowl " + suffix.slice(0, 5) });
+  const image = await (await import("sharp")).default({create:{width:40,height:40,channels:3,background:"#b93f2b"}}).png().toBuffer();
+  await photoItem.locator("input[type=file]").setInputFiles({name:"test.png",mimeType:"image/png",buffer:image});
+  await photoItem.locator("img").waitFor({timeout:20000});
+  await restaurant.getByRole("link",{name:"Promotions",exact:true}).click();
   await restaurant.getByLabel("Menu item", { exact: true }).selectOption({ label: "Demo bowl " + suffix.slice(0, 5) });
   await restaurant.getByLabel("Discount (%)").fill("20");
   await restaurant.getByRole("button", { name: "Publish discount" }).click();
@@ -194,20 +203,24 @@ try {
     .getByRole("button", { name: "Create customer account" })
     .click();
   await customer.waitForURL("**/app/customer");
+  await customer.getByRole("link",{name:"Deals",exact:true}).click();
   await customer.locator(".deal-card").filter({ hasText: "Demo bowl " + suffix.slice(0, 5) })
     .getByText("20% off", { exact: true }).waitFor({ timeout: 20000 });
   await customer.getByRole("button", { name: /View Demo bowl.* deal/ }).click();
   await customer.getByRole("button", { name: /Add Demo bowl/ }).click();
   // Simulate a kitchen selling out while this customer has a populated cart.
+  await restaurant.getByRole("link",{name:"Menu",exact:true}).click();
+  await customer.getByRole("link",{name:"Cart",exact:true}).click();
   await restaurant.getByRole("button", { name: /Mark unavailable: Demo bowl/ }).click();
   await restaurant.getByRole("button", { name: /Mark available: Demo bowl/ }).waitFor();
   await customer.getByRole("button", { name: "Remove unavailable items" }).waitFor({ timeout: 30000 });
-  assert.ok(await customer.getByRole("button", { name: /Add Demo bowl/ }).isDisabled());
   assert.ok(await customer.getByRole("button", { name: "Place order" }).isDisabled());
   await customer.getByRole("button", { name: "Remove unavailable items" }).click();
   await restaurant.getByRole("button", { name: /Mark available: Demo bowl/ }).click();
   await restaurant.getByRole("button", { name: /Mark unavailable: Demo bowl/ }).waitFor();
+  await customer.getByRole("link",{name:/Continue shopping/}).click();
   await customer.getByRole("button", { name: /Add Demo bowl/ }).click({ timeout: 30000 });
+  await customer.getByRole("link",{name:"Cart",exact:true}).click();
   await customer.getByLabel("Delivery latitude").fill("40.721");
   await customer.getByLabel("Delivery longitude").fill("-74.011");
   await customer.getByRole("button", { name: "Place order" }).click();
@@ -216,15 +229,27 @@ try {
     .waitFor({ timeout: 20000 });
   await customer.getByText(/placed at ₹4\.00/).waitFor();
   await customer.getByRole("button", { name: "Mock pay" }).click();
+  await restaurant.getByRole("link",{name:"Kitchen orders",exact:true}).click();
   await restaurant
     .getByRole("button", { name: "Accept", exact: true })
     .click({ timeout: 20000 });
+  // Refresh the simulated fix before dispatch as well as at handoff.
+  // Mobile browsers can age a stationary virtual location while shopping.
+  const pickupPing = rider.waitForResponse(response => {
+    if (!response.url().endsWith("/location") || response.request().method() !== "POST" || response.status() !== 204) return false;
+    return response.request().postDataJSON().fix_age_ms < 20000;
+  }, { timeout: 20000 });
+  await rider.context().setGeolocation({ latitude: 40.72, longitude: -74.01, accuracy: 10 });
+  await pickupPing;
   await restaurant
     .getByRole("button", { name: "Mark ready" })
     .click({ timeout: 20000 });
+  await rider.getByRole("link",{name:"Incoming offers",exact:true}).click();
   await rider
     .getByRole("button", { name: "Accept", exact: true })
     .click({ timeout: 30000 });
+  await rider.getByRole("link",{name:"Deliveries",exact:true}).click();
+  await rider.getByRole("button",{name:"Stop sharing",exact:true}).waitFor();
   await rider
     .getByRole("button", { name: "Confirm pickup" })
     .click({ timeout: 20000 });
@@ -254,10 +279,18 @@ try {
   await customer
     .getByText(/Delivery is confirmed/i)
     .waitFor({ timeout: 20000 });
+  await restaurant.getByRole("link",{name:"Sales analytics",exact:true}).click();
   await restaurant.locator("#analytics .metric").filter({ hasText: "Completed sales" })
     .getByText("₹4.00", { exact: true }).waitFor({ timeout: 35000 });
   await noOverflow(customer, 390);
   await rider.getByRole("button", { name: "Stop sharing" }).click();
+  await customer.getByRole("link",{name:"Receipt",exact:true}).click();
+  await customer.getByRole("heading",{name:"Payment receipt"}).waitFor();
+  assert.ok(await customer.locator(".paid-total").getByText("₹4.00").isVisible());
+  await noOverflow(customer,320);
+  await customer.reload();
+  await customer.getByRole("heading",{name:"Payment receipt"}).waitFor();
+  await customer.getByLabel("Account and session").click();
   await customer.getByRole("button", { name: "Sign out", exact: true }).click();
   await customer.waitForURL("**/app/login");
   assert.ok(!(await customer.context().cookies()).some(cookie => cookie.name === "__Host-tomato_session"));
