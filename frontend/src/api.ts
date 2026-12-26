@@ -57,6 +57,7 @@ export const titleCase = (value: string) =>
     .toLowerCase()
     .replaceAll("_", " ")
     .replace(/^./, (c) => c.toUpperCase());
+export type DeliveryRequest = { request_id: string; expires_at: string };
 export type Order = {
   id: string;
   status: string;
@@ -65,6 +66,7 @@ export type Order = {
   created_at: string;
   assigned_rider_id: string | null;
   restaurant_name: string;
+  delivery_request?: DeliveryRequest | null;
 };
 export type OrderPage = { orders: Order[]; next: string | null };
 export type Item = { id: string; name: string; price_cents: number };

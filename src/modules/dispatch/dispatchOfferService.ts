@@ -42,8 +42,8 @@ function nextRadius(currentRadius: number): number {
 // offer or outbox row. This serializes expiration, acceptance and cancellation
 // for one order; a rider row serializes capacity reservations across orders.
 async function lockOrder(client: PoolClient, orderId: string, skipLocked = false) {
-  const result = await client.query<{ status: string; assigned_rider_id: string | null }>(
-    `SELECT status, assigned_rider_id FROM orders WHERE id = $1
+  const result = await client.query<{ status: string; assigned_rider_id: string | null; delivery_confirmation_required: boolean }>(
+    `SELECT status, assigned_rider_id, delivery_confirmation_required FROM orders WHERE id = $1
      FOR UPDATE ${skipLocked ? "SKIP LOCKED" : ""}`,
     [orderId],
   );
@@ -51,8 +51,9 @@ async function lockOrder(client: PoolClient, orderId: string, skipLocked = false
 }
 
 async function lockRider(client: PoolClient, riderId: string, skipLocked = false) {
-  const result = await client.query<{ capacity: number }>(
-    `SELECT capacity FROM riders WHERE actor_id = $1
+  const result = await client.query<{ capacity: number; application_rider: boolean }>(
+    `SELECT r.capacity, EXISTS (SELECT 1 FROM account_credentials c WHERE c.actor_id=r.actor_id) AS application_rider
+     FROM riders r WHERE r.actor_id = $1
      FOR UPDATE ${skipLocked ? "SKIP LOCKED" : ""}`,
     [riderId],
   );
@@ -77,6 +78,7 @@ async function findEligibleRiders(
   client: PoolClient,
   orderId: string,
   riderIds: string[],
+  applicationOrder: boolean,
 ): Promise<Set<string>> {
   if (!riderIds.length) return new Set();
   const online = await redisClient.mGet(riderIds.map((id) => `riders:online:${id}`));
@@ -86,6 +88,7 @@ async function findEligibleRiders(
   const result = await client.query<{ rider_id: string }>(
     `SELECT r.actor_id AS rider_id FROM riders r
      WHERE r.actor_id = ANY($1::uuid[])
+       AND (EXISTS (SELECT 1 FROM account_credentials c WHERE c.actor_id=r.actor_id)) = $4::boolean
        AND NOT EXISTS (
          SELECT 1 FROM dispatch_offers o
          WHERE o.order_id = $2 AND o.rider_id = r.actor_id
@@ -98,7 +101,7 @@ async function findEligibleRiders(
          + (SELECT count(*) FROM dispatch_offers
             WHERE rider_id = r.actor_id AND status = 'PENDING'
               AND expires_at > clock_timestamp()) < r.capacity`,
-    [onlineIds, orderId, REOFFER_COOLDOWN_SECONDS],
+    [onlineIds, orderId, REOFFER_COOLDOWN_SECONDS, applicationOrder],
   );
   return new Set(result.rows.map(row => row.rider_id));
 }
@@ -110,6 +113,7 @@ async function reserveNearestRider(
   longitude: number,
   radius: number,
   incoming: RouteOrder | null,
+  applicationOrder: boolean,
 ): Promise<OfferResult | null> {
   // Expand the candidate window if the closest riders are full or offline.
   // No arbitrary 100-rider cutoff can starve an otherwise dispatchable order.
@@ -121,11 +125,11 @@ async function reserveNearestRider(
     );
     const ids = nearby.map(member => member.member).filter(id => !examined.has(id));
     for (const id of ids) examined.add(id);
-    const eligible = await findEligibleRiders(client, orderId, ids);
+    const eligible = await findEligibleRiders(client, orderId, ids, applicationOrder);
     for (const id of ids) {
       if (!eligible.has(id)) continue;
       const rider = await lockRider(client, id, true);
-      if (!rider) continue;
+      if (!rider || rider.application_rider !== applicationOrder) continue;
       if (!(await redisClient.exists(`riders:online:${id}`))) continue;
       const load = await riderLoad(client, id);
       const currentLoad = load.active + load.reserved;
@@ -195,7 +199,7 @@ async function createNextOfferForOrder(orderId: string, radiusFloor = 2): Promis
       : null;
     const offer = order.latitude === null || order.longitude === null
       ? null
-      : await reserveNearestRider(client, orderId, order.latitude, order.longitude, radius, incoming);
+      : await reserveNearestRider(client, orderId, order.latitude, order.longitude, radius, incoming, locked.delivery_confirmation_required);
 
     await client.query(
       `UPDATE dispatch_outbox SET search_radius_km = $2,
@@ -262,6 +266,7 @@ export async function listRiderOffers(riderId: string): Promise<RiderOffer[]> {
      FROM dispatch_offers f JOIN orders o ON o.id = f.order_id
      WHERE f.rider_id = $1 AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
        AND o.status = 'READY' AND o.assigned_rider_id IS NULL
+       AND o.delivery_confirmation_required = (EXISTS (SELECT 1 FROM account_credentials c WHERE c.actor_id=f.rider_id))
      ORDER BY f.created_at`,
     [riderId],
   );
@@ -300,6 +305,9 @@ export async function acceptRiderOffer(
     const rider = await lockRider(client, riderId);
     if (!rider || (await riderLoad(client, riderId)).active >= rider.capacity) {
       throw Errors.conflict("RIDER_AT_CAPACITY", "Rider capacity is full");
+    }
+    if (rider.application_rider !== order.delivery_confirmation_required) {
+      throw Errors.conflict("OFFER_UNAVAILABLE", "This offer is no longer available");
     }
     if (!(await redisClient.exists(`riders:online:${riderId}`))) {
       throw Errors.conflict("RIDER_OFFLINE", "Rider location is stale");

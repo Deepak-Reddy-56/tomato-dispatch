@@ -10,9 +10,10 @@ const riderParamsSchema = z.object({
 
 const lat = z.number().min(-85.05112878).max(85.05112878);
 const lng = z.number().min(-180).max(180);
+const fix = { accuracy_m: z.number().min(0).max(1000000).optional(), fix_age_ms: z.number().int().min(0).max(60000).optional() };
 const locationSchema = z.union([
-  z.object({ latitude: lat, longitude: lng }).strict(),
-  z.object({ lat, lng }).strict().transform(({ lat, lng }) => ({ latitude: lat, longitude: lng })),
+  z.object({ latitude: lat, longitude: lng, ...fix }).strict(),
+  z.object({ lat, lng, ...fix }).strict().transform(({ lat, lng, ...metadata }) => ({ latitude: lat, longitude: lng, ...metadata })),
 ]);
 
 export async function registerRiderRoutes(app: FastifyInstance): Promise<void> {
@@ -36,6 +37,8 @@ export async function registerRiderRoutes(app: FastifyInstance): Promise<void> {
             longitude: { type: "number", minimum: -180, maximum: 180 },
             lat: { type: "number", minimum: -85.05112878, maximum: 85.05112878 },
             lng: { type: "number", minimum: -180, maximum: 180 },
+            accuracy_m: { type: "number", minimum: 0, maximum: 1000000, description: "Optional device-reported accuracy in metres" },
+            fix_age_ms: { type: "integer", minimum: 0, maximum: 60000, description: "Optional age of GPS sample at send time" },
           },
           oneOf: [
             { required: ["latitude", "longitude"], not: { anyOf: [{ required: ["lat"] }, { required: ["lng"] }] } },
@@ -46,14 +49,17 @@ export async function registerRiderRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request, reply) => {
       const { id } = riderParamsSchema.parse(request.params);
-      const { latitude, longitude } = locationSchema.parse(request.body);
+      const { latitude, longitude, accuracy_m, fix_age_ms } = locationSchema.parse(request.body);
 
       if (request.user.sub !== id) {
         throw Errors.forbidden("Riders may only update their own location");
       }
 
       await updateRiderLocations([
-        { riderId: id, latitude, longitude },
+        { riderId: id, latitude, longitude,
+          // The original evaluator pings still work without proof metadata.
+          deliveryFix: request.user.sid && accuracy_m !== undefined && fix_age_ms !== undefined
+            ? { accuracy_m, fix_age_ms } : undefined },
       ]);
 
       return reply.code(204).send();

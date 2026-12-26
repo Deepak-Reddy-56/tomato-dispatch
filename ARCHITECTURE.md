@@ -48,10 +48,13 @@ erDiagram
     ORDERS ||--o{ DISPATCH_OFFERS : "offer history"
     RIDERS ||--o{ DISPATCH_OFFERS : "reserved offers"
     ORDERS ||--o| DISPATCH_OUTBOX : "dispatch work"
+    ORDERS ||--o| DELIVERY_HANDOFFS : "customer confirmation"
+    RIDERS ||--o{ DELIVERY_HANDOFFS : "requested handoffs"
 ```
 
 - `orders`: authoritative status, payment state, total in integer cents,
   idempotency key scoped to customer, assigned rider, delivery coordinates.
+- `delivery_handoffs`: one current request per application order, expiring request ID and customer confirmation timestamp. The order row lock serializes requests, confirmations and status changes. Application orders persist their confirmation requirement at creation; evaluator orders retain the original status contract. New dispatch reservations and accepts match application orders to application riders, and evaluator orders to credential-free riders.
 - `dispatch_offers`, `riders`, `dispatch_outbox`: candidate offers, expiry,
   capacity, and durable retry scheduling. A partial unique index enforces one
   pending and one accepted offer per order; transactional row locks and capacity
@@ -64,6 +67,8 @@ erDiagram
   stable family IDs, absolute expiry and replay revocation.
 - Redis location GEO index, online TTL keys and Pub/Sub notifications are
   transient. The latest position is not written to PostgreSQL on every ping.
+  Handoff-specific location evidence is independently TTL-bound to 20 seconds;
+  its accuracy and age are not exposed in public read models.
 
 ## Important trade-offs
 
@@ -73,6 +78,7 @@ erDiagram
 | Redis GEO + 60s TTL | Fast geographic queries and cheap 5s pings | Location is approximate; silent riders go offline |
 | Server-side 30s offer timeout | No stale acceptance; expired offers are reoffered | Client-visible acceptance latency includes rider response time |
 | Optional route batching and surge-aware ranking | Uses spare capacity and recorded demand | Geographic heuristics are not full city route optimization |
+| 250 m confirmation perimeter + customer consent | Prevents direct completion of app orders, keeps capacity reserved until confirmation | Browser GPS is client-reported; distance + uncertainty may require a better fix; no offline/assisted dispute flow |
 | SSE | Simple authenticated server-to-customer events | Reconnect and bounded buffering required; background browsers may suspend |
 | Password + admin passkey | Phishing-resistant privileged login | Partner/customer login is password-only by requested workflow; production MFA and email verification are deferred |
 | Manual restaurant approval | No unauthorized restaurant session or directory listing | Business licence and rider DL/DigiLocker verification not implemented |

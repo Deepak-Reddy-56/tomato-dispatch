@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { json, money, short, titleCase } from "./api";
+import { json, money, short, titleCase, type Order } from "./api";
 import { useAuth } from "./auth";
 import {
   Empty,
@@ -37,11 +37,6 @@ function useLocationSharing(id: string) {
   const [sharing, setSharing] = useState(false),
     [last, setLast] = useState<Date | null>(null),
     [error, setError] = useState("");
-  const [point, setPoint] = useState<{
-    latitude: number;
-    longitude: number;
-  } | null>(null);
-  const latest = useRef<GeolocationPosition | null>(null);
   useEffect(() => {
     if (!sharing) return;
     if (!navigator.geolocation) {
@@ -49,65 +44,64 @@ function useLocationSharing(id: string) {
       setSharing(false);
       return;
     }
-    let active = true,
-      inFlight = false,
-      lastSent = 0;
-    latest.current = null;
+    let active = true, inFlight = false;
     async function ping() {
-      if (
-        !active ||
-        inFlight ||
-        !latest.current ||
-        Date.now() - lastSent < 4900
-      )
-        return;
-      if (Date.now() - latest.current.timestamp > 60000) {
-        setError("GPS location is stale; not sending old coordinates.");
-        return;
-      }
+      if (!active || inFlight) return;
       inFlight = true;
-      lastSent = Date.now();
-      const coords = {
-        latitude: latest.current.coords.latitude,
-        longitude: latest.current.coords.longitude,
-      };
       try {
-        await api("/api/riders/" + id + "/location", json(coords));
+        // Request a new fix even while stationary; watchPosition may not emit
+        // new samples while waiting for the customer at their doorstep.
+        const position = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true, maximumAge: 5000, timeout: 10000,
+          }));
+        if (!active) return;
+        const age = Math.max(0, Math.round(Date.now() - position.timestamp));
+        if (age >= 20000) throw new Error("GPS location is stale. Waiting for a fresh location.");
+        await api("/api/riders/" + id + "/location", json({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy_m: position.coords.accuracy,
+          fix_age_ms: age,
+        }));
         if (active) {
           setLast(new Date());
-          setPoint(coords);
           setError("");
         }
       } catch (err) {
-        if (active)
-          setError(err instanceof Error ? err.message : "Location ping failed");
+        if (active) setError(err instanceof Error ? err.message : "Unable to get a fresh GPS location.");
       } finally {
         inFlight = false;
       }
     }
-    const watch = navigator.geolocation.watchPosition(
-      (position) => {
-        latest.current = position;
-        if (!lastSent) void ping();
-      },
-      (err) => {
-        if (active) {
-          setError(err.message);
-          setSharing(false);
-        }
-      },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
-    );
+    void ping();
     const interval = setInterval(() => void ping(), 5000);
     return () => {
       active = false;
       clearInterval(interval);
-      navigator.geolocation.clearWatch(watch);
-      latest.current = null;
     };
   }, [sharing, id, api]);
-  return { sharing, setSharing, last, error, point };
+  return { sharing, setSharing, last, error };
 }
+function RequestDelivery({ order, sharing }: { order: Order; sharing: boolean }) {
+  const { api } = useAuth();
+  const action = useAction(() =>
+    api("/api/orders/" + order.id + "/delivery-request", json({})),
+    [["orders"], ["route"]],
+  );
+  if (order.delivery_request) return <div>
+    <span className="badge amber">Awaiting customer confirmation</span>
+    <small>Keep GPS on until receipt is confirmed.</small>
+  </div>;
+  return <div>
+    <button disabled={!sharing || action.isPending} onClick={() => action.mutate(undefined)}>
+      {action.isPending ? "Requesting…" : "Request delivery confirmation"}
+    </button>
+    {sharing ? <small>Available within 250 m of the delivery point.</small> : <small>Enable location sharing to request confirmation.</small>}
+    <ErrorText error={action.error} />
+  </div>;
+}
+
 function OfferCard({ offer }: { offer: Offer }) {
   const { api, account } = useAuth();
   const [now, setNow] = useState(Date.now());
@@ -224,12 +218,7 @@ export function Rider() {
           subtitle="Geographic route estimate from dispatch, not road navigation"
         >
           <ErrorText error={route.error} />
-          {route.data?.location && (
-            <p className="callout">
-              Latest coordinates: {route.data.location.latitude.toFixed(5)},{" "}
-              {route.data.location.longitude.toFixed(5)}
-            </p>
-          )}
+
           {route.data?.route?.stops.length ? (
             <ol className="stops">
               {route.data.route.stops.map((stop, index) => (
@@ -253,7 +242,7 @@ export function Rider() {
       </div>
       <Panel
         title="Assigned deliveries" id="orders"
-        subtitle="Only assigned orders can be picked up or delivered"
+        subtitle="Request confirmation at the doorstep; the customer confirms receipt."
       >
         <OrderList
           action={(order) => (
@@ -266,11 +255,7 @@ export function Rider() {
                 />
               )}
               {order.status === "PICKED_UP" && (
-                <StatusAction
-                  order={order}
-                  status="DELIVERED"
-                  label="Confirm delivery"
-                />
+                <RequestDelivery order={order} sharing={gps.sharing} />
               )}
             </>
           )}
