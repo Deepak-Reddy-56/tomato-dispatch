@@ -213,6 +213,8 @@ Build `docker build -t tomato-dispatch .`. Use a long-running container host wit
 
 ## Application workspace
 
+Customer handoff: app orders remain `PICKED_UP` until the assigned rider requests delivery confirmation within the 250 m GPS perimeter and the owning customer confirms receipt. The backend rechecks fresh proximity and commits completion atomically; the credential-free evaluator contract is preserved. See [customer-confirmed delivery](docs/application.md#customer-confirmed-delivery).
+
 Visit `/app/` for the role-based React application. Provision the first admin privately from the [account setup and application guide](docs/application.md); registration is opt-in for customers, riders and restaurants. Restaurants must be approved by an admin before accessing their workspace; riders and customers use password login. For disposable test logins, follow the documented account creation steps; no default or shared credentials are committed. The evaluator continues to use `/` and the documented hooks without a login. The app is a disposable evaluation-quality foundation, not a real checkout or production identity system.
 
 ## Evaluation dashboard and bonus policies

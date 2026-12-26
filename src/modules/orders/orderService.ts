@@ -204,6 +204,9 @@ export async function changeOrderStatus(
     }
 
     assertCanUpdateStatus(order, nextStatus, actor);
+    if (nextStatus === "DELIVERED" && order.delivery_confirmation_required) {
+      throw Errors.conflict("CUSTOMER_CONFIRMATION_REQUIRED", "Request delivery confirmation from the customer first");
+    }
     const updatedOrder = await persistOrderStatus(client, orderId, nextStatus);
     if (!updatedOrder) {
       throw new Error("Order disappeared while its status was being updated");

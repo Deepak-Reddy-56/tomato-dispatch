@@ -24,6 +24,7 @@ type TrackingOrderRow = {
   delivery_longitude: number | null;
   pickup_latitude: number | null;
   pickup_longitude: number | null;
+  delivery_request: { request_id: string; expires_at: string } | null;
 };
 
 export type TrackingSnapshot = {
@@ -51,6 +52,7 @@ export type TrackingSnapshot = {
     pickup_to_customer_seconds: number;
   } | null;
   observed_at: string;
+  delivery_request?: { request_id: string; expires_at: string } | null;
 };
 
 async function findTrackingOrder(
@@ -67,10 +69,16 @@ async function findTrackingOrder(
             orders.delivery_latitude,
             orders.delivery_longitude,
             restaurant_locations.latitude AS pickup_latitude,
-            restaurant_locations.longitude AS pickup_longitude
+            restaurant_locations.longitude AS pickup_longitude,
+            CASE WHEN h.request_id IS NOT NULL
+              THEN json_build_object('request_id',h.request_id,'expires_at',h.expires_at)
+              ELSE NULL END AS delivery_request
      FROM orders
      LEFT JOIN restaurant_locations
        ON restaurant_locations.restaurant_id = orders.restaurant_id
+     LEFT JOIN delivery_handoffs h ON h.order_id=orders.id
+       AND orders.status='PICKED_UP' AND h.confirmed_at IS NULL
+       AND h.expires_at>statement_timestamp()
      WHERE orders.id = $1`,
     [orderId],
   );
@@ -180,7 +188,7 @@ async function calculateEta(
 
 export async function getTrackingSnapshot(
   orderId: string,
-  actor: { sub: string; role: UserRole },
+  actor: { sub: string; role: UserRole; sid?: string },
   logger?: FastifyBaseLogger,
 ): Promise<TrackingSnapshot> {
   const order = await findTrackingOrder(orderId, actor);
@@ -231,6 +239,7 @@ export async function getTrackingSnapshot(
     eta_status: eta.status,
     eta_breakdown: eta.breakdown,
     observed_at: new Date().toISOString(),
+    ...(actor.role === "customer" && actor.sid ? { delivery_request: order.delivery_request } : {}),
   };
 }
 

@@ -1,4 +1,5 @@
 import { redisClient } from "../../config/redis.js";
+import { deliveryFixKey, DELIVERY_FIX_MAX_AGE_MS } from "./deliveryFix.js";
 import { riderLocationChannel } from "../orders/trackingHub.js";
 
 const RIDER_LOCATIONS_KEY = "riders:locations";
@@ -10,6 +11,7 @@ export interface RiderLocation {
   riderId: string;
   longitude: number;
   latitude: number;
+  deliveryFix?: { accuracy_m: number; fix_age_ms: number };
 }
 
 export async function updateRiderLocations(
@@ -31,7 +33,17 @@ export async function updateRiderLocations(
 
   const now = Date.now();
   transaction.zAdd(RIDER_LAST_SEEN_KEY, locations.map(({ riderId }) => ({ score: now, value: riderId })));
-  for (const { riderId } of locations) {
+  for (const { riderId, latitude, longitude, deliveryFix } of locations) {
+    // The latest sample supersedes any earlier proof. The proof is deliberately
+    // short-lived and private, separate from dispatch GEO and online TTL.
+    if (deliveryFix && deliveryFix.fix_age_ms < DELIVERY_FIX_MAX_AGE_MS) {
+      transaction.set(deliveryFixKey(riderId), JSON.stringify({
+        latitude, longitude, accuracy_m: deliveryFix.accuracy_m,
+        sampled_at_ms: now - deliveryFix.fix_age_ms,
+      }), { PX: DELIVERY_FIX_MAX_AGE_MS - deliveryFix.fix_age_ms });
+    } else {
+      transaction.del(deliveryFixKey(riderId));
+    }
     transaction.set(
       `${RIDER_ONLINE_PREFIX}${riderId}`,
       "1",
@@ -55,7 +67,7 @@ export async function removeRiderLocations(riderIds: string[]): Promise<void> {
   const transaction = redisClient.multi();
   transaction.zRem(RIDER_LOCATIONS_KEY, riderIds);
   transaction.zRem(RIDER_LAST_SEEN_KEY, riderIds);
-  transaction.del(riderIds.map((riderId) => `${RIDER_ONLINE_PREFIX}${riderId}`));
+  transaction.del(riderIds.flatMap(riderId => [`${RIDER_ONLINE_PREFIX}${riderId}`, deliveryFixKey(riderId)]));
   await transaction.exec();
 }
 

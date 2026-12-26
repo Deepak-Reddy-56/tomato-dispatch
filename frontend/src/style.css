@@ -231,3 +231,6 @@ progress::-moz-progress-bar { background: var(--green); border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+.handoff-confirmation { display: grid; gap: .65rem; min-width: 0; padding: 1rem; border: 1px solid #c6d9c4; background: #edf4eb; border-radius: 12px; }
+.handoff-confirmation small { color: #3b5341; }

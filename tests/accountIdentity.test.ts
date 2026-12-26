@@ -20,6 +20,8 @@ const { issueEnrollment } = await import("../src/modules/accounts/passkeyService
 const { hashPassword, verifyPassword } = await import(
   "../src/modules/accounts/password.js"
 );
+const { removeRiderLocations } = await import("../src/modules/riders/riderLocationService.js");
+const { dispatchReadyOrder } = await import("../src/modules/dispatch/dispatchOfferService.js");
 const password = "disposable-test-" + randomUUID();
 const suffix = randomUUID();
 const actors: string[] = [];
@@ -30,7 +32,10 @@ before(async () => {
   app = await buildApp({ logger: false });
 });
 after(async () => {
-  if (app) await app.close();
+  if (app) {
+    await removeRiderLocations(actors);
+    await app.close();
+  }
   await pool.query(
     "DELETE FROM payment_events WHERE order_id IN (SELECT id FROM orders WHERE customer_id=ANY($1::uuid[]))",
     [actors],
@@ -332,6 +337,73 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
     headers: { authorization: "Bearer " + customer.access_token },
   });
   assert.equal(record.json().payment_status, "SUCCEEDED");
+  // Actual app order and dispatch. An evaluation rider nearer the pickup
+  // must not receive this order or be stranded by the app-only handoff.
+  assert.equal((await pool.query("SELECT delivery_confirmation_required FROM orders WHERE id=$1", [orderId])).rows[0].delivery_confirmation_required, true);
+  const riderToken = signupRider.json().access_token;
+  const evalActors = await send("/api/eval/actors", {riders:1,restaurants:0,customers:0,near:{lat:12.9,lng:77.6},rider_capacity:2});
+  assert.equal(evalActors.statusCode,200,evalActors.body);
+  const evalRider = evalActors.json().riders[0];
+  actors.push(evalRider.id);
+  assert.equal((await send(`/api/riders/${evalRider.id}/location`,{latitude:12.9,longitude:77.6},evalRider.token)).statusCode,204);
+  assert.equal((await send(`/api/riders/${selfRider.id}/location`,{latitude:12.9004,longitude:77.6},riderToken)).statusCode,204);
+  for (const status of ["ACCEPTED","READY"]) {
+    const updated = await send(`/api/orders/${orderId}/status`,{status},restaurantToken);
+    assert.equal(updated.statusCode,200,updated.body);
+  }
+  assert.ok(await dispatchReadyOrder(orderId));
+  const offered = (await get(`/api/riders/${selfRider.id}/offers`,riderToken)).json().offers.find((o:{order_id:string})=>o.order_id===orderId);
+  assert.ok(offered,"app rider gets the application order");
+  assert.ok(!(await get(`/api/riders/${evalRider.id}/offers`,evalRider.token)).json().offers.some((o:{order_id:string})=>o.order_id===orderId));
+  assert.equal((await send(`/api/riders/${selfRider.id}/offers/${offered.offer_id}/accept`,{},riderToken)).statusCode,200);
+  assert.equal((await send(`/api/orders/${orderId}/status`,{status:"PICKED_UP"},riderToken)).statusCode,200);
+  await removeRiderLocations([selfRider.id]);
+  const requestPath = `/api/orders/${orderId}/delivery-request`;
+  const confirmPath = `/api/orders/${orderId}/delivery-confirmation`;
+  const ping = (latitude: number, accuracy_m: number, fix_age_ms = 0) => send(
+    `/api/riders/${selfRider.id}/location`,
+    { latitude, longitude: 77.61, accuracy_m, fix_age_ms }, riderToken,
+  );
+  const errorCode = (r: {json: () => {error: {code: string}}}) => r.json().error.code;
+  assert.equal(errorCode(await send(`/api/orders/${orderId}/status`, {status:"DELIVERED"}, riderToken)), "CUSTOMER_CONFIRMATION_REQUIRED");
+  assert.equal(errorCode(await send(`/api/orders/${orderId}/status`, {status:"DELIVERED"}, adminToken)), "CUSTOMER_CONFIRMATION_REQUIRED");
+  assert.equal((await send(requestPath, {}, customer.access_token)).statusCode, 403);
+  assert.equal((await send(confirmPath, {request_id: randomUUID()}, riderToken)).statusCode, 403);
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_UNAVAILABLE");
+  assert.equal((await ping(12.91, 150)).statusCode, 204);
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_INACCURATE");
+  assert.equal((await ping(12.915, 5)).statusCode, 204);
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_TOO_FAR");
+  assert.equal((await ping(12.91, 5, 25000)).statusCode, 204);
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_UNAVAILABLE");
+  assert.equal((await ping(12.91, 5)).statusCode, 204);
+  const requests = await Promise.all([send(requestPath, {}, riderToken),send(requestPath, {}, riderToken)]);
+  assert.ok(requests.every(r => r.statusCode === 200), requests.map(r=>r.body).join("\n"));
+  const oldRequest = requests[0].json().request_id;
+  assert.equal(requests[1].json().request_id,oldRequest);
+  assert.equal((await get(`/api/orders/${orderId}/tracking`,customer.access_token)).json().delivery_request.request_id,oldRequest);
+  assert.equal((await get(`/api/orders/${orderId}/tracking`,other.access_token)).statusCode,403);
+  assert.equal((await send(confirmPath,{request_id:oldRequest},other.access_token)).statusCode,403);
+  await pool.query("UPDATE delivery_handoffs SET requested_at=now()-interval '4 minutes', expires_at=now()-interval '1 minute' WHERE order_id=$1",[orderId]);
+  assert.equal(errorCode(await send(confirmPath,{request_id:oldRequest},customer.access_token)),"HANDOFF_EXPIRED");
+  assert.equal((await ping(12.91,5)).statusCode,204);
+  const renewedHandoff = await send(requestPath,{},riderToken);
+  assert.equal(renewedHandoff.statusCode,200,renewedHandoff.body);
+  const requestId = renewedHandoff.json().request_id;
+  assert.notEqual(requestId,oldRequest);
+  assert.equal(errorCode(await send(confirmPath,{request_id:oldRequest},customer.access_token)),"HANDOFF_EXPIRED");
+  assert.equal((await ping(12.915,5)).statusCode,204);
+  assert.equal(errorCode(await send(confirmPath,{request_id:requestId},customer.access_token)),"DELIVERY_TOO_FAR");
+  assert.equal((await get(`/api/orders/${orderId}`,customer.access_token)).json().status,"PICKED_UP");
+  assert.equal((await ping(12.91,5)).statusCode,204);
+  const confirmed = await Promise.all([send(confirmPath,{request_id:requestId},customer.access_token),
+    send(confirmPath,{request_id:requestId},customer.access_token)]);
+  assert.ok(confirmed.every(r=>r.statusCode===200),confirmed.map(r=>r.body).join("\n"));
+  assert.equal((await get(`/api/orders/${orderId}`,customer.access_token)).json().status,"DELIVERED");
+  const handoff = (await pool.query("SELECT confirmed_at FROM delivery_handoffs WHERE order_id=$1",[orderId])).rows[0];
+  assert.ok(handoff.confirmed_at);
+  assert.equal((await list(customer.access_token)).json().orders.find((o:{id:string})=>o.id===orderId).delivery_request,null);
+
   const fake = app.jwt.sign(
     { sub: randomUUID(), role: "admin" },
     { expiresIn: "1h" },

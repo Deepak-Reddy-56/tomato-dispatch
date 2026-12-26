@@ -214,15 +214,17 @@ try {
   await customer.getByRole("button", { name: "Open", exact: true }).click();
   await customer.getByRole("heading", { name: /Track order/ }).waitFor();
   await rider
-    .getByRole("button", { name: "Confirm delivery" })
+    .getByRole("button", { name: "Request delivery confirmation" })
     .click({ timeout: 20000 });
+  await rider.getByText("Awaiting customer confirmation", { exact: true }).waitFor();
+  await customer.getByRole("button", { name: "Confirm receipt", exact: true }).click({ timeout: 20000 });
   await customer
     .locator(".order-row")
     .getByText("Delivered", { exact: true })
     .waitFor({ timeout: 20000 });
   await customer.getByRole("button", { name: "Where is my order?" }).click();
   await customer
-    .getByText(/Delivery is confirmed.*\(local\)/i)
+    .getByText(/Delivery is confirmed/i)
     .waitFor({ timeout: 20000 });
   await noOverflow(customer, 390);
   await rider.getByRole("button", { name: "Stop sharing" }).click();

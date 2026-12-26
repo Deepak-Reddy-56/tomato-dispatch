@@ -29,6 +29,9 @@ export type OrderForStatusUpdate = {
   assigned_rider_id: string | null;
   status: OrderStatus;
   payment_status: "PENDING" | "SUCCEEDED" | "FAILED";
+  delivery_confirmation_required: boolean;
+  delivery_latitude: number | null;
+  delivery_longitude: number | null;
 };
 
 export type OrderDetailItem = {
@@ -98,8 +101,9 @@ export async function insertOrder(
   const result = await client.query<OrderRow>(
     `INSERT INTO orders
        (customer_id, restaurant_id, delivery_latitude, delivery_longitude,
-        total_cents, idempotency_key, request_hash)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+        total_cents, idempotency_key, request_hash, delivery_confirmation_required)
+     VALUES ($1, $2, $3, $4, $5, $6, $7,
+       EXISTS (SELECT 1 FROM account_credentials WHERE actor_id = $1))
      ON CONFLICT (customer_id, idempotency_key) DO NOTHING
      RETURNING id, status, total_cents, request_hash`,
     [
@@ -121,7 +125,8 @@ export async function findOrderForStatusUpdate(
 ): Promise<OrderForStatusUpdate | undefined> {
   const result = await client.query<OrderForStatusUpdate>(
     `SELECT id, customer_id, restaurant_id, assigned_rider_id,
-            status, payment_status
+            status, payment_status, delivery_confirmation_required,
+            delivery_latitude, delivery_longitude
      FROM orders
      WHERE id = $1
      FOR UPDATE`,

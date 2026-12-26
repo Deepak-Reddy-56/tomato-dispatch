@@ -141,15 +141,13 @@ until the existing signed webhook receives an authorized event.
 
 | Role | Implemented |
 | --- | --- |
-| Customer | Discover approved kitchens, menu/cart with server pricing, idempotent placement, evaluation-only mock checkout, own order history, SSE tracking/ETA and grounded support |
+| Customer | Discover approved kitchens, menu/cart with server pricing, idempotent placement, evaluation-only mock checkout, own order history, SSE tracking/ETA, explicit receipt confirmation and grounded support |
 | Restaurant | Self-register, await admin approval, own order list, legal accept/ready/cancel actions, add active menu items, pickup location |
-| Rider | Self-register, explicit foreground GPS sharing at 5 s intervals, actual offers with expiry, accept/decline, backend route stops, assigned pickup/deliver actions |
+| Rider | Self-register, explicit foreground GPS sharing at 5 s intervals, actual offers with expiry, accept/decline, backend route stops, assigned pickup and proximity-checked delivery requests |
 | Admin | Actual application account/order aggregates, pending restaurant approval with audit fields, recent application orders |
 
 Application lists use authenticated role-scoped keyset queries and exclude
-credential-free evaluator actors. The original dispatcher treats rider and order
-actors according to its existing rules; the evaluator and real application
-must not share a database outside a disposable demo. The admin summary is
+credential-free evaluator actors. Dispatch separates application and credential-free evaluation riders for new offers and acceptance. The evaluator and real application must still not share a database outside a disposable demo. The admin summary is
 application-wide counts, not measured fleet telemetry. The map displays textual
 coordinates and route stops; no commercial map/route provider has been added.
 Mobile GPS requires HTTPS, browser permission and foreground activity; background
@@ -181,6 +179,8 @@ Cookie-mutation endpoints require the same Origin.
 | GET /api/portal/orders | Application role; `limit`, `after` UUID scoped to visible list |
 | GET /api/portal/admin/summary | Application admin |
 | POST /api/portal/menu | Application restaurant: name, price_cents |
+| POST /api/orders/:id/delivery-request | Assigned application rider: proximity-checked active handoff request, returns request_id and expires_at |
+| POST /api/orders/:id/delivery-confirmation | Owning application customer: request_id, confirms receipt if the request and proximity remain valid |
 | POST /api/portal/orders/:id/mock-payment | Evaluation profile + owning application customer only; invokes existing signed webhook server-side |
 
 Other actions use existing API contracts and ownership. No frontend signing
@@ -188,6 +188,40 @@ secret is needed by the new app. For the mandatory external evaluation contract,
 see the main README. New account unit/integration tests and a disposable
 Compose Playwright test exercise signup, login, rotation, logout, role
 restrictions, approval race, password reveal, all four views, mock checkout and actual dispatch/delivery.
+
+## Customer-confirmed delivery
+
+Application orders keep the existing state machine: a handoff is not a new
+order status. Once the rider has picked up a paid order, the rider requests
+delivery confirmation from the dashboard. The server validates the assigned
+rider and the stored delivery point, requires a GPS fix less than 20 seconds
+old, and requires device-reported accuracy of at most 100 metres.
+The straight-line distance **plus reported uncertainty** must be at most
+250 metres. Poor accuracy cannot enlarge the geofence.
+
+The request is stored in PostgreSQL for three minutes. The order stays
+PICKED_UP and counts against the rider's capacity. The owning customer sees
+an explicit **Confirm receipt** button on the order list and live tracking
+view. Confirm only after receiving the food. The server revalidates request ID,
+expiry, assigned rider and fresh proximity, then atomically records confirmation
+and transitions the order to DELIVERED. Duplicate clicks are idempotent; a
+renewed request cannot be confirmed with an older ID. The normal status API
+cannot bypass this for application orders, even from an admin session.
+The credential-free evaluator retains the original PICKED_UP → DELIVERED
+contract. Migration 019 marks existing application orders without rewriting
+their status or requiring confirmation of already completed orders. New dispatch offers and accepts match the order policy to the rider account type; pre-existing cross-profile assigned orders need operator review before migration because they are not reassigned automatically.
+
+Application GPS pings optionally include `accuracy_m` and `fix_age_ms`.
+The server uses a short-lived Redis key for handoff evidence, separate from
+the normal 60-second online TTL. Missing, inaccurate or stale proof fails
+closed. The customer UI uses human-readable ETA text instead of internal
+reason codes or coordinate strings. The authenticated tracking API retains
+rider position for future map rendering; proof metadata is never returned
+to the customer. Requests expire if the customer does not respond; the rider
+can retry inside the perimeter. Dispute/assisted handoff and authenticated
+native-device location attestation are not implemented. Browser GPS is
+client-reported and can be spoofed, so this is an operational proximity check
+plus customer consent, not cryptographic proof of physical delivery.
 
 ## Intentional scope
 

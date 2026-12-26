@@ -145,15 +145,21 @@ export async function registerPortalRoutes(app: FastifyInstance) {
       const { rows } = await pool.query(
         `WITH visible AS NOT MATERIALIZED (
          SELECT o.id,o.status,o.payment_status,o.total_cents AS total,o.created_at,o.assigned_rider_id,
-                r.display_name AS restaurant_name
+                r.display_name AS restaurant_name,
+                CASE WHEN $4::boolean AND h.request_id IS NOT NULL
+                  THEN json_build_object('request_id', h.request_id, 'expires_at', h.expires_at)
+                  ELSE NULL END AS delivery_request
          FROM orders o JOIN account_credentials c ON c.actor_id=o.customer_id
          JOIN account_credentials r ON r.actor_id=o.restaurant_id
+         LEFT JOIN delivery_handoffs h ON h.order_id=o.id
+            AND o.status='PICKED_UP' AND h.confirmed_at IS NULL
+            AND h.expires_at>statement_timestamp()
          WHERE ${predicate}
        )
        SELECT * FROM visible
        WHERE $2::uuid IS NULL OR (created_at,id) < (SELECT created_at,id FROM visible WHERE id=$2)
        ORDER BY created_at DESC,id DESC LIMIT $3`,
-        [account.id, after ?? null, limit + 1],
+        [account.id, after ?? null, limit + 1, ["customer", "rider"].includes(account.role)],
       );
       return {
         orders: rows.slice(0, limit),

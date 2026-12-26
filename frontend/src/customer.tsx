@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./auth";
-import { json, money, short, titleCase, type Item, type Order } from "./api";
+import { json, money, short, titleCase, type Item, type Order, type DeliveryRequest } from "./api";
 import {
   Empty,
   ErrorText,
@@ -24,7 +24,35 @@ type Tracking = {
   eta_minutes: number | null;
   eta_status: string;
   rider_location: { latitude: number; longitude: number } | null;
+  delivery_request?: DeliveryRequest | null;
+  observed_at: string;
 };
+function ConfirmReceipt({ orderId, deliveryRequest }: { orderId: string; deliveryRequest: DeliveryRequest }) {
+  const { api } = useAuth();
+  const confirm = useAction(() =>
+    api("/api/orders/" + orderId + "/delivery-confirmation", json({ request_id: deliveryRequest.request_id })),
+    [["orders"], ["tracking", orderId]],
+  );
+  return <div className="handoff-confirmation">
+    <strong>Your rider has requested delivery confirmation.</strong>
+    <small>Only confirm once you have received your food.</small>
+    <button disabled={confirm.isPending || confirm.isSuccess} onClick={() => confirm.mutate(undefined)}>
+      {confirm.isPending ? "Confirming…" : "Confirm receipt"}
+    </button>
+    <ErrorText error={confirm.error} />
+  </div>;
+}
+
+function etaMessage(state: Tracking): string {
+  if (state.status === "DELIVERED") return "Delivery complete";
+  if (state.status === "CANCELLED") return "Order cancelled";
+  if (state.eta_minutes !== null) return state.eta_status === "approximate" ? "Approximate arrival" : "Estimated arrival";
+  if (state.status === "PLACED" || state.status === "ACCEPTED") return "Available once your order is ready";
+  if (state.eta_status === "unassigned") return "Finding a rider";
+  if (state.eta_status === "stale_rider_location") return "Waiting for a fresh location";
+  return "An estimate is not available yet";
+}
+
 function TrackingPanel({
   order,
   onClose,
@@ -42,11 +70,11 @@ function TrackingPanel({
     [connection, setConnection] = useState("Connecting");
   const [answer, setAnswer] = useState("");
   const ask = useAction(async (question: string) => {
-    const response = await api<{ answer: string; mode: string }>(
+    const response = await api<{ answer: string }>(
       "/api/support/ask",
       json({ order_id: order.id, question }),
     );
-    setAnswer(response.answer + " (" + response.mode + ")");
+    setAnswer(response.answer);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -118,11 +146,14 @@ function TrackingPanel({
       clearTimeout(reconnect);
     };
   }, [order.id, token]);
-  const state = live ?? result.data;
+  // During a stream interruption, a newer authenticated poll supersedes the
+  // old SSE snapshot, including a handoff that has expired or completed.
+  const state = !live || (result.data && result.data.observed_at > live.observed_at)
+    ? result.data : live;
   return (
     <Panel
       title={"Track order " + short(order.id)}
-      subtitle="Live updates from the dispatch service"
+      subtitle="Follow your order in real time"
     >
       <div className="buttons">
         <span
@@ -149,7 +180,7 @@ function TrackingPanel({
                   ? "Unavailable"
                   : state.eta_minutes + " min"
               }
-              detail={state.eta_status}
+              detail={etaMessage(state)}
             />
           </div>
           <div className="tracking-card">
@@ -158,11 +189,16 @@ function TrackingPanel({
               <b>Rider location</b>
               <p>
                 {state.rider_location
-                  ? `${state.rider_location.latitude.toFixed(5)}, ${state.rider_location.longitude.toFixed(5)}`
-                  : "Waiting for an assigned rider with a fresh location."}
+                  ? "Rider location is updating live."
+                  : ["DELIVERED", "CANCELLED"].includes(state.status)
+                    ? "Location sharing for this order has ended."
+                    : "Waiting for an assigned rider with a fresh location."}
               </p>
             </div>
           </div>
+          {state.status === "PICKED_UP" && state.delivery_request && (
+            <ConfirmReceipt key={state.delivery_request.request_id} orderId={order.id} deliveryRequest={state.delivery_request} />
+          )}
         </>
       ) : (
         <Empty>Loading tracking…</Empty>
@@ -481,6 +517,9 @@ export function Customer() {
                 )}
               {order.status === "PLACED" && (
                 <StatusAction order={order} status="CANCELLED" label="Cancel" />
+              )}
+              {order.status === "PICKED_UP" && order.delivery_request && selected?.id !== order.id && (
+                <ConfirmReceipt key={order.delivery_request.request_id} orderId={order.id} deliveryRequest={order.delivery_request} />
               )}
             </>
           )}

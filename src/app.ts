@@ -7,6 +7,7 @@ import swaggerUI from "@fastify/swagger-ui";
 import { registerAuth } from "./plugins/auth.js";
 import { registerErrorHandler } from "./plugins/errorHandler.js";
 import { registerOrderRoutes } from "./modules/orders/orderRoutes.js";
+import { registerDeliveryHandoffRoutes } from "./modules/orders/deliveryHandoffRoutes.js";
 import { registerOrderTrackingRoutes } from "./modules/orders/orderTrackingRoutes.js";
 import { registerPaymentRoutes } from "./modules/payments/paymentRoutes.js";
 import { pool } from "./config/database.js";
@@ -76,6 +77,7 @@ export async function buildApp(options: { logger?: boolean } = {}) {
     await registerAccountRoutes(app);
     await registerPortalRoutes(app);
     await registerOrderRoutes(app);
+    await registerDeliveryHandoffRoutes(app);
     await registerOrderTrackingRoutes(app);
     await registerPaymentRoutes(app);
     await registerRiderRoutes(app);

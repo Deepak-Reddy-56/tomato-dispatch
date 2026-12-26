@@ -4,7 +4,7 @@ import type { OrderDetailRow } from "../orders/orderRepository.js";
 export type DelayCode =
   | "PAYMENT_PENDING" | "AWAITING_RESTAURANT" | "RESTAURANT_PREPARING"
   | "WAITING_FOR_RIDER" | "RIDER_LOCATION_STALE" | "AWAITING_PICKUP"
-  | "IN_TRANSIT" | "COMPLETED" | "CANCELLED";
+  | "IN_TRANSIT" | "AWAITING_CUSTOMER_CONFIRMATION" | "COMPLETED" | "CANCELLED";
 
 export interface DelayAssessment {
   code: DelayCode;
@@ -17,7 +17,7 @@ export interface DelayAssessment {
 // Operational stage-age thresholds, not customer promises or proof of a cause.
 export function classifyDelay(
   order: Pick<OrderDetailRow, "status" | "payment_status" | "status_changed_at">,
-  tracking: Pick<TrackingSnapshot, "eta_status" | "assigned_rider_id" | "rider_location">,
+  tracking: Pick<TrackingSnapshot, "eta_status" | "assigned_rider_id" | "rider_location" | "delivery_request">,
   now = Date.now(),
 ): DelayAssessment {
   const age = Math.max(0, Math.floor((now - order.status_changed_at.getTime()) / 1000));
@@ -37,6 +37,7 @@ export function classifyDelay(
       if (!tracking.rider_location) return assess("RIDER_LOCATION_STALE", "A rider is assigned, but their latest location is unavailable or stale.", 60);
       return assess("AWAITING_PICKUP", "A rider is assigned, but pickup has not been confirmed.", 600);
     case "PICKED_UP":
+      if (tracking.delivery_request) return assess("AWAITING_CUSTOMER_CONFIRMATION", "Your rider has requested delivery confirmation. Only confirm receipt once you have received your food.", null);
       if (!tracking.rider_location) return assess("RIDER_LOCATION_STALE", "Pickup is confirmed, but the rider's latest location is unavailable or stale.", 60);
       return assess("IN_TRANSIT", "The order has been picked up and delivery is not yet confirmed.", 1800);
     case "DELIVERED": return assess("COMPLETED", "Delivery is confirmed.", null);
