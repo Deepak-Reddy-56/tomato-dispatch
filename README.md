@@ -144,7 +144,7 @@ Create with a unique `Idempotency-Key` scoped to the customer:
 }
 ```
 
-Discover real menu item IDs via the menu endpoint. Price is calculated server-side, and response includes `id`, `status`, `total` (integer cents). Identical retries return the same order; conflicting payload with same key returns 409.
+Discover real menu item IDs via the menu endpoint. Price is calculated server-side, and response includes `id`, `status`, `total` (integer minor units; paise in the INR app). Identical retries return the same order; conflicting payload with same key returns 409.
 
 `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. Only paid orders can be accepted. Restaurant advances to ACCEPTED/READY; assigned rider advances pickup/delivery. Customers may cancel while PLACED; restaurant/admin may cancel before pickup. Admin may advance legal transitions but cannot bypass payment or assigned-rider requirements. Status requests use `{"status":"READY"}`.
 
@@ -213,7 +213,7 @@ Build `docker build -t tomato-dispatch .`. Use a long-running container host wit
 
 ## Application workspace
 
-Restaurant commerce: approved restaurants can view their own 7/30-day sales, best-selling items and ordering hours, and publish or remove expiring item discounts. Customers discover active deals and receive the current server-calculated price at checkout. Paid, delivered application orders alone contribute sales; evaluator fixtures are excluded. See [sales analytics and promotions](docs/application.md#sales-analytics-and-promotions).
+Restaurant commerce: approved restaurants can view their own 7/30-day sales, best-selling items and ordering hours, and publish or remove expiring item discounts. Customers discover active deals and receive the current server-calculated INR price at checkout. Restaurant availability controls temporarily stop or resume sales of individual items without deleting them; stale carts are rejected server-side. Money is formatted as ₹ and kept separate from unit quantities. Paid, delivered application orders alone contribute sales; evaluator fixtures are excluded. See [sales analytics and promotions](docs/application.md#sales-analytics-and-promotions).
 
 Customer handoff: app orders remain `PICKED_UP` until the assigned rider requests delivery confirmation within the 250 m GPS perimeter and the owning customer confirms receipt. The backend rechecks fresh proximity and commits completion atomically; the credential-free evaluator contract is preserved. See [customer-confirmed delivery](docs/application.md#customer-confirmed-delivery).
 

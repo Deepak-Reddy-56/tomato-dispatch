@@ -152,8 +152,7 @@ application-wide counts, not measured fleet telemetry. The map displays textual
 coordinates and route stops; no commercial map/route provider has been added.
 Mobile GPS requires HTTPS, browser permission and foreground activity; background
 browser suspension is why the existing offline TTL remains necessary.
-The checkout uses the API's integer cents convention and labels amounts as
-units because the contract does not specify a currency.
+The application uses INR (₹) with Indian digit grouping and two decimal places. Existing API fields such as price_cents, total_cents and total retain their integer representation and names for compatibility: in the INR application these are paise. Quantities remain item counts, independent of monetary values.
 
 ## Sales analytics and promotions
 
@@ -162,7 +161,26 @@ units because the contract does not specify a currency.
 3. Customers see deals only at approved restaurants with a pickup point. Discounts expire automatically on server time, without a scheduled cleanup job. Cart totals are estimates; the server computes the order total from locked menu rows, and shows the actual total before mock payment. Retrying an identical order with the same idempotency key retains its initial total even after expiration.
 4. **Sales analytics** offers 7/30 calendar days including the current partial day in India time: placed/cancelled orders, paid-and-delivered sales, average completed order value, realized discounts, daily sales, ordering hours and top ten items by quantity. Orders are grouped by placement date, not payment or delivery time, so historical days can update when delivery completes. No evaluator fixtures or other restaurant data are included. Empty periods are genuinely zero; averages without completed orders are unavailable.
 
-Money is in integer cents (UI shows units). Percentage savings are rounded down to a whole cent. No promotion stacking, margin predictions, inventory forecasting or automatic discount publishing is supported. Historical lines predating this migration retain their original sold price and have no known discount history. Restaurant AI and customer recommendations are future work. The commerce API is role-scoped, requires a revocable application session, uses parameterized SQL and rate limits analytics (20/min), promotion edits (30/min) and deals (60/min) by actor.
+Money is in integer paise (UI shows ₹). Percentage savings are rounded down to a whole paise. No promotion stacking, margin predictions, inventory forecasting or automatic discount publishing is supported. Historical lines predating this migration retain their original sold price and have no known discount history. Restaurant AI and customer recommendations are future work. The commerce API is role-scoped, requires a revocable application session, uses parameterized SQL and rate limits analytics (20/min), promotion edits (30/min) and deals (60/min) by actor.
+
+## Temporary menu availability
+
+Approved restaurants can mark individual active items **Unavailable** (sold out or
+not prepared) and mark them **Available** again at any time. The flag is
+persistent, distinct from catalog activation, and defaults to available for all
+existing/new items. Customers still see the item and base price but cannot add
+it to a cart. Existing baskets show a removal action after their next catalog
+refresh (15 seconds); if the catalog is stale, the backend rejects unavailable
+items at checkout and the client refetches.
+
+Unavailable items are omitted from the evaluator's orderable menu and customer
+deals. Existing promotions are retained until their original expiry or explicit
+removal; while an item is unavailable, customers cannot redeem the discount and
+the restaurant cannot publish a new one. Re-enabling before expiry restores the
+same promotion. A previously created order and its idempotent replay keep their
+stored total; availability changes do not cancel existing orders or change sales
+history. The toggle requires an approved restaurant's application session, is
+scoped to its own active menu item and rate limited to 60 writes/minute per actor.
 
 ## API additions
 
@@ -189,6 +207,7 @@ Cookie-mutation endpoints require the same Origin.
 | GET /api/portal/admin/summary | Application admin |
 | POST /api/portal/menu | Application restaurant: name, price_cents |
 | GET /api/portal/restaurant/analytics | Application restaurant only; own aggregates, optional days=7 or 30 |
+| PUT /api/portal/menu/:id/availability | Application restaurant, own active item; boolean available |
 | PUT /api/portal/menu/:id/promotion | Application restaurant, own active item; discount_percent=1–50, duration_hours=1–168 |
 | DELETE /api/portal/menu/:id/promotion | Application restaurant, own active item; remove the discount |
 | GET /api/portal/deals | Application customer; optional limit=1–50 (default 12) |

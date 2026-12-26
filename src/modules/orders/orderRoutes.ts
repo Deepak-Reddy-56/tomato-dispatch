@@ -64,7 +64,7 @@ export async function registerOrderRoutes(app: FastifyInstance) {
             properties: {
               id: { type: "string", format: "uuid" },
               status: { type: "string" },
-              total: { type: "integer", description: "Total in cents" },
+              total: { type: "integer", description: "Total in integer minor units (paise for INR)" },
             },
           },
         },
@@ -117,7 +117,7 @@ export async function registerOrderRoutes(app: FastifyInstance) {
             properties: {
               id: { type: "string", format: "uuid" },
               status: { type: "string", enum: orderStatuses },
-              total: { type: "integer", description: "Total in cents" },
+              total: { type: "integer", description: "Total in integer minor units (paise for INR)" },
               payment_status: {
                 type: "string",
                 enum: ["PENDING", "SUCCEEDED", "FAILED"],
@@ -188,7 +188,7 @@ export async function registerOrderRoutes(app: FastifyInstance) {
             properties: {
               id: { type: "string", format: "uuid" },
               status: { type: "string", enum: orderStatuses },
-              total: { type: "integer", description: "Total in cents" },
+              total: { type: "integer", description: "Total in integer minor units (paise for INR)" },
             },
           },
         },

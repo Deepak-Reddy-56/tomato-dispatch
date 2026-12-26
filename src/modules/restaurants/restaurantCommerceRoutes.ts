@@ -3,11 +3,12 @@ import { z } from "zod";
 import { requireApplicationSession } from "../accounts/sessionService.js";
 import { limitRequests } from "../../plugins/rateLimit.js";
 import { getRestaurantAnalytics } from "./restaurantAnalytics.js";
-import { setMenuPromotion, listActiveDeals } from "./restaurantCommerceService.js";
+import { setMenuPromotion, listActiveDeals, setMenuAvailability } from "./restaurantCommerceService.js";
 
 const period = z.object({ days: z.enum(["7", "30"]).default("7").transform(n => n === "7" ? 7 as const : 30 as const) }).strict();
 const deals = z.object({ limit: z.coerce.number().int().min(1).max(50).default(12) }).strict();
 const itemParams = z.object({ id: z.string().uuid() });
+const availabilityBody = z.object({ available: z.boolean() }).strict();
 const promotionBody = z.object({
   discount_percent: z.number().int().min(1).max(50),
   duration_hours: z.number().int().min(1).max(168),
@@ -28,6 +29,18 @@ export async function registerRestaurantCommerceRoutes(app: FastifyInstance) {
     requireApplicationSession(request.user);
     const input = period.parse(request.query);
     return getRestaurantAnalytics(request.user.sub, input.days);
+  });
+
+  app.put("/api/portal/menu/:id/availability", {
+    preHandler: [app.requireRole("restaurant"), limitRequests("restaurant-availability", 60)],
+    schema: { ...itemEndpoint, description: "Temporarily stop or resume orders for the caller's own active menu item.",
+      body: { type: "object", required: ["available"], additionalProperties: false,
+        properties: { available: { type: "boolean" } } },
+    },
+  }, async request => {
+    requireApplicationSession(request.user);
+    const { available } = availabilityBody.parse(request.body);
+    return setMenuAvailability(request.user.sub, itemParams.parse(request.params).id, available);
   });
 
   app.put("/api/portal/menu/:id/promotion", {

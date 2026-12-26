@@ -52,7 +52,7 @@ erDiagram
     RIDERS ||--o{ DELIVERY_HANDOFFS : "requested handoffs"
 ```
 
-- `orders`: authoritative status, payment state, total in integer cents,
+- `orders`: authoritative status, payment state, total in integer minor units (paise for INR),
   idempotency key scoped to customer, assigned rider, delivery coordinates.
 - `delivery_handoffs`: one current request per application order, expiring request ID and customer confirmation timestamp. The order row lock serializes requests, confirmations and status changes. Application orders persist their confirmation requirement at creation; evaluator orders retain the original status contract. New dispatch reservations and accepts match application orders to application riders, and evaluator orders to credential-free riders.
 - `dispatch_offers`, `riders`, `dispatch_outbox`: candidate offers, expiry,
@@ -73,8 +73,9 @@ erDiagram
 ## Restaurant commerce
 
 - Migration 020 adds constrained `menu_items.discount_percent` and `discount_ends_at` with an active-promotion partial index. Item base prices remain intact; new `order_items.base_unit_price_cents` snapshots are stored alongside the actual sold unit price. Old order lines have no discount history and are treated as undiscounted.
-- A pure integer-cent pricing function projects effective menu prices and calculates checkout. Price reads acquire ordered shared locks on matching menu rows; promotion edits acquire a row lock. The checkout calculates from locked rows, and idempotent retries return the stored order rather than repricing it.
+- A pure integer-minor-unit pricing function projects effective menu prices and calculates checkout. Price reads acquire ordered shared locks on matching menu rows; promotion edits acquire a row lock. The checkout calculates from locked rows, and idempotent retries return the stored order rather than repricing it.
 - Restaurant analytics uses an authenticated restaurant ID and a single SQL statement with a bounded 7/30-day placement cohort, reusing the restaurant/date and order-line indexes. It returns aggregates only, not identities, raw orders or addresses. Today is partial; dates and hours use Asia/Kolkata. Evaluator orders are excluded. Sales are gross paid-and-delivered order amounts, not profits.
+- Migration 021 adds a separate persistent menu_items.available flag (default true). Owner-scoped updates lock the menu row; checkout accepts only active and available rows under the existing ordered shared locks. Existing orders and idempotency retries are unaffected. Unavailable items remain visible to application customers with ordering disabled and are excluded from the evaluator's orderable menu and deal discovery. Promotions retain their expiry while temporarily unavailable.
 - Customer deals expose only currently active promotions at approved application kitchens with a pickup point. No AI is needed for price calculation, disclosure or access control.
 
 ## Important trade-offs
