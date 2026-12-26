@@ -1,5 +1,4 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { PoolClient } from "pg";
 import { z } from "zod";
 import { pool, withTransaction } from "../../config/database.js";
 import type { UserRole } from "../../plugins/auth.js";
@@ -34,7 +33,7 @@ export type Account = {
   email: string;
   display_name: string;
 };
-type Credential = Account & { password_hash: string };
+type Credential = Account & { password_hash: string; approval_status: "approved" | "pending" };
 export const REFRESH_SECONDS = 7 * 24 * 60 * 60;
 export const ACCESS_SECONDS = 5 * 60;
 export const digest = (value: string) =>
@@ -44,8 +43,9 @@ export const accountColumns = "a.id, a.role, c.email, c.display_name";
 
 export async function provisionAccount(
   input: z.infer<typeof provisionSchema>,
-  options: { ageConfirmed?: boolean; enrollmentCode?: string } = {},
+  options: { ageConfirmed?: boolean; pendingApproval?: boolean } = {},
 ): Promise<Account> {
+  if (options.pendingApproval && input.role !== "restaurant") throw new Error("Only restaurant registrations require approval");
   const passwordHash = await hashPassword(input.password);
   const account = {
     id: randomUUID(),
@@ -60,15 +60,11 @@ export async function provisionAccount(
         account.role,
       ]);
       await client.query(
-        "INSERT INTO account_credentials(actor_id,email,display_name,password_hash) VALUES ($1,$2,$3,$4)",
-        [account.id, account.email, account.display_name, passwordHash],
+        "INSERT INTO account_credentials(actor_id,email,display_name,password_hash,approval_status) VALUES ($1,$2,$3,$4,$5)",
+        [account.id, account.email, account.display_name, passwordHash, options.pendingApproval ? "pending" : "approved"],
       );
       if (options.ageConfirmed) await client.query(
         "UPDATE account_credentials SET age_confirmed_at=now(),age_policy_version='2026-12-v1' WHERE actor_id=$1", [account.id],
-      );
-      if (options.enrollmentCode) await client.query(
-        "INSERT INTO account_enrollment(actor_id,token_hash,expires_at) VALUES ($1,$2,now()+interval '30 minutes')",
-        [account.id,digest(options.enrollmentCode)],
       );
       if (account.role === "rider") {
         await client.query(
@@ -95,13 +91,15 @@ export async function authenticateCredentials(
   const {
     rows: [record],
   } = await pool.query<Credential>(
-    `SELECT ${accountColumns}, c.password_hash FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE c.email=$1`,
+    `SELECT ${accountColumns}, c.password_hash, c.approval_status FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE c.email=$1`,
     [email],
   );
   const matches = await verifyPassword(password, record?.password_hash);
   if (!record || !matches)
     throw Errors.unauthorized("Invalid email or password");
-  const { password_hash: _discard, ...account } = record;
+  if (record.approval_status !== "approved")
+    throw Errors.forbidden("Your restaurant registration is awaiting administrator approval.");
+  const { password_hash: _discard, approval_status: _approval, ...account } = record;
   return account;
 }
 
@@ -112,7 +110,7 @@ export async function accountForActor(
   const {
     rows: [account],
   } = await pool.query<Account>(
-    `SELECT ${accountColumns} FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE a.id=$1 AND a.role=$2`,
+    `SELECT ${accountColumns} FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE a.id=$1 AND a.role=$2 AND c.approval_status='approved'`,
     [id, role],
   );
   if (!account) throw Errors.unauthorized("Application account required");

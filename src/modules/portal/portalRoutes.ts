@@ -112,8 +112,8 @@ export async function registerPortalRoutes(app: FastifyInstance) {
         `SELECT c.actor_id AS id,c.display_name AS name,l.latitude,l.longitude,
          EXISTS(SELECT 1 FROM menu_items m WHERE m.restaurant_id=c.actor_id AND m.active) AS has_menu
        FROM account_credentials c JOIN actors a ON a.id=c.actor_id
-       JOIN restaurant_locations l ON l.restaurant_id=c.actor_id
-       WHERE a.role='restaurant' AND ($1::uuid IS NULL OR c.actor_id>$1)
+       LEFT JOIN restaurant_locations l ON l.restaurant_id=c.actor_id
+       WHERE a.role='restaurant' AND c.approval_status='approved' AND ($1::uuid IS NULL OR c.actor_id>$1)
        ORDER BY c.actor_id LIMIT $2`,
         [after ?? null, limit + 1],
       );

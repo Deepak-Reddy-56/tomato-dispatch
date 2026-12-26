@@ -166,6 +166,50 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
   assert.equal(missingAge.statusCode, 400);
   const limited = await send("/api/auth/register", { display_name: "Limited", email: "limited-"+suffix+"@example.test", password, age_confirmed: true }, undefined, { "x-forwarded-for": "198.51.100.5" });
   assert.equal(limited.statusCode, 429);
+  // Use a second client IP so the original registration throttling test stays intact.
+  const signup = async (role: "restaurant" | "rider") => app.inject({
+    method: "POST", url: "/api/auth/register", remoteAddress: "192.0.2.31",
+    headers: { origin }, payload: {
+      role, email: "self-" + role + "-" + suffix + "@example.test", password,
+      display_name: "Self registered " + role, age_confirmed: true,
+    },
+  });
+  const pending = await signup("restaurant");
+  assert.equal(pending.statusCode, 201, pending.body);
+  assert.equal(pending.json().approval_pending, true);
+  assert.equal(pending.json().access_token, undefined);
+  assert.equal(pending.headers["set-cookie"], undefined);
+  const get = (url: string, token: string) => app.inject({ url, headers: { authorization: "Bearer " + token } });
+  const pendingList = await get("/api/accounts/pending", adminToken);
+  assert.equal(pendingList.statusCode, 200, pendingList.body);
+  const applicant = pendingList.json().accounts.find((a: {email: string}) => a.email === "self-restaurant-" + suffix + "@example.test");
+  assert.ok(applicant);
+  actors.push(applicant.id);
+  const pendingLogin = await login(applicant.email);
+  assert.equal(pendingLogin.statusCode, 403);
+  assert.equal(pendingLogin.headers["set-cookie"], undefined);
+  const discover = async () => (await get("/api/portal/restaurants?limit=100", customer.access_token)).json().restaurants;
+  assert.ok(!(await discover()).some((r: {id: string}) => r.id === applicant.id));
+  assert.equal((await get("/api/accounts/pending", customer.access_token)).statusCode, 403);
+  const approval = "/api/accounts/" + applicant.id + "/approve";
+  assert.equal((await send(approval, {}, customer.access_token)).statusCode, 403);
+  assert.equal((await send(approval, {}, adminToken, {origin: "https://wrong.example"})).statusCode, 403);
+  const approvals = await Promise.all([send(approval, {}, adminToken), send(approval, {}, adminToken)]);
+  assert.deepEqual(approvals.map(r => r.statusCode).sort(), [200, 409]);
+  const approved = await login(applicant.email);
+  assert.equal(approved.statusCode, 200, approved.body);
+  assert.ok(approved.json().access_token);
+  assert.equal(approved.json().mfa_required, undefined);
+  assert.ok((await discover()).some((r: {id: string; latitude: number | null}) => r.id === applicant.id && r.latitude === null));
+  assert.equal((await pool.query("SELECT approved_by FROM account_credentials WHERE actor_id=$1", [applicant.id])).rows[0].approved_by, admin.id);
+  const signupRider = await signup("rider");
+  assert.equal(signupRider.statusCode, 201, signupRider.body);
+  const selfRider = signupRider.json().account;
+  actors.push(selfRider.id);
+  assert.equal(selfRider.role, "rider");
+  assert.ok(signupRider.json().access_token);
+  assert.equal((await pool.query("SELECT capacity FROM riders WHERE actor_id=$1", [selfRider.id])).rows[0].capacity, 2);
+  assert.equal((await login(selfRider.email)).json().mfa_required, undefined);
   const partner = {
     display_name: "Kitchen",
     email: "kitchen-" + suffix + "@example.test",
@@ -208,10 +252,9 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
     2,
   );
   const partnerLogin = await login(restaurant.email);
-  assert.equal(partnerLogin.json().mode, "enroll");
-  assert.equal(partnerLogin.json().access_token, undefined);
-  const restaurantSession = await createSession(restaurant);
-  const restaurantToken = app.jwt.sign({ sub: restaurant.id, role: "restaurant", sid: restaurantSession.sid }, { expiresIn: "5m" });
+  assert.equal(partnerLogin.statusCode, 200);
+  assert.equal(partnerLogin.json().mfa_required, undefined);
+  const restaurantToken = partnerLogin.json().access_token;
   assert.equal(
     (
       await app.inject({

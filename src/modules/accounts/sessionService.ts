@@ -48,7 +48,7 @@ export async function rotateSession(token: string): Promise<Session> {
       return;
     }
     const { rows: [account] } = await client.query<Account>(
-      `SELECT ${accountColumns} FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE a.id=$1`, [session.actor_id],
+      `SELECT ${accountColumns} FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE a.id=$1 AND c.approval_status='approved'`, [session.actor_id],
     );
     if (!account) return;
     const next = newToken();
@@ -71,7 +71,7 @@ export async function sessionIsActive(user: AuthUser): Promise<boolean> {
   // Evaluation JWTs have no session ID and retain their original contract.
   if (!user.sid) return true;
   const { rowCount } = await pool.query(
-    "SELECT 1 FROM account_sessions s JOIN actors a ON a.id=s.actor_id WHERE s.session_id=$1 AND s.actor_id=$2 AND a.role=$3 AND s.expires_at>clock_timestamp()",
+    "SELECT 1 FROM account_sessions s JOIN actors a ON a.id=s.actor_id JOIN account_credentials c ON c.actor_id=s.actor_id WHERE c.approval_status='approved' AND s.session_id=$1 AND s.actor_id=$2 AND a.role=$3 AND s.expires_at>clock_timestamp()",
     [user.sid,user.sub,user.role],
   );
   return rowCount === 1;

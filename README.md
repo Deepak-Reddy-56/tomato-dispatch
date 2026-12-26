@@ -80,6 +80,8 @@ Migrations are transactional, ordered, recorded by filename, and serialized with
 
 ## Architecture
 
+[Architecture and data model](ARCHITECTURE.md) · [Application design system](DESIGN.md)
+
 The HTTP process and background worker are separate modules in one deployable. PostgreSQL is the durable queue and correctness boundary; Redis is the location, cache, rate-limit and invalidation layer.
 
 ```mermaid
@@ -108,7 +110,7 @@ flowchart LR
 
 ## API contract
 
-HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production tokens must include a valid expiry. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook. Application accounts use password sign-in, mandatory passkeys for privileged roles, age-attested opt-in customer registration, and revocable rotating refresh sessions described in [the application guide](docs/application.md); the evaluator token contract is unchanged. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
+HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production tokens must include a valid expiry. Roles: customer, restaurant, rider, admin. Actor tokens used for testing are issued by the evaluation hook. Application accounts use password sign-in, mandatory admin passkeys, age-attested opt-in registration for customers, riders and restaurants, manual restaurant approval, and revocable rotating refresh sessions described in [the application guide](docs/application.md); the evaluator token contract is unchanged. Errors use `{"error":{"code":"...","message":"...","details":[]}}` (details optional).
 
 | Method and path | Role / purpose |
 | --- | --- |
@@ -211,7 +213,7 @@ Build `docker build -t tomato-dispatch .`. Use a long-running container host wit
 
 ## Application workspace
 
-Visit `/app/` for the role-based React application. Provision the first admin privately from the [account setup and application guide](docs/application.md); registration is opt-in for customers, and restaurant/rider accounts require admin provisioning. The evaluator continues to use `/` and the documented hooks without a login. The app is a disposable evaluation-quality foundation, not a real checkout or production identity system.
+Visit `/app/` for the role-based React application. Provision the first admin privately from the [account setup and application guide](docs/application.md); registration is opt-in for customers, riders and restaurants. Restaurants must be approved by an admin before accessing their workspace; riders and customers use password login. For disposable test logins, follow the documented account creation steps; no default or shared credentials are committed. The evaluator continues to use `/` and the documented hooks without a login. The app is a disposable evaluation-quality foundation, not a real checkout or production identity system.
 
 ## Evaluation dashboard and bonus policies
 
@@ -266,3 +268,9 @@ The isolated local HTTPS stack must already be running. Never point this test at
 ## Scope and trade-offs
 
 Capacity-aware route batching, surge-aware dispatch and Redis-backed endpoint rate limits are included. The two-order route planner optimizes geographic distance within the stated constraints, not road-network traffic or global rider scheduling. No claim is made of surge prediction, production payment settlement/refunds, or a 50,000-order/day production SLA without real infrastructure and endurance measurements.
+
+## AI usage log
+
+- Development assistance: architecture, code review, testing, documentation and interface design. Changes are reviewed and tested; generated code is not treated as inherently correct.
+- Original illustrative food photograph generated for the portal, optimized to WebP; no restaurant or menu item is misrepresented. See [DESIGN.md](DESIGN.md).
+- Runtime: grounded order-support tools have a deterministic local mode and an optional model configuration. No external AI key is committed. Restaurant analytics and customer meal recommendations are not yet implemented.

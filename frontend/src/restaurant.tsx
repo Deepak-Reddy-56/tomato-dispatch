@@ -36,7 +36,7 @@ export function Restaurant() {
   return (
     <>
       <Panel
-        title="Kitchen orders"
+        title="Kitchen orders" id="orders"
         subtitle="Orders update automatically. Accept only paid orders, then mark them ready."
       >
         <OrderList
@@ -61,7 +61,7 @@ export function Restaurant() {
         />
       </Panel>
       <div className="split">
-        <Panel title="Menu" subtitle="Active items available to customers">
+        <Panel title="Menu" id="menu" subtitle="Active items available to customers">
           <ErrorText error={menu.error} />
           {menu.isPending && <Empty>Loading menu…</Empty>}
           {menu.data?.items.length === 0 && (
@@ -105,7 +105,7 @@ export function Restaurant() {
           </form>
         </Panel>
         <Panel
-          title="Pickup location"
+          title="Pickup location" id="pickup"
           subtitle="Set the actual pickup point before accepting orders"
         >
           <LocationForm

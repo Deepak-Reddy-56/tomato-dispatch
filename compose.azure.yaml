@@ -52,7 +52,7 @@ services:
       DEPLOYMENT_PROFILE: evaluation
       ENABLE_EVAL_HOOKS: "true"
       TRUST_PROXY_HOPS: "1"
-      APP_PUBLIC_ORIGIN: https://${EVAL_DOMAIN:?Set the VM DNS hostname without a URL scheme}
+      APP_PUBLIC_ORIGIN: https://${EVAL_DOMAIN:?Set the VM DNS hostname without a URL scheme}${EVAL_HTTPS_ORIGIN_SUFFIX:-}
       ENABLE_CUSTOMER_SIGNUP: ${ENABLE_CUSTOMER_SIGNUP:-false}
       PORT: "3000"
       DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?Generate an independent hex password}@postgres:5432/tomato
@@ -80,8 +80,9 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "80:80"
-      - "443:443"
+      # Production defaults stay public on 80/443. CI binds alternate loopback ports.
+      - "${EVAL_HTTP_BIND:-80}:80"
+      - "${EVAL_HTTPS_BIND:-443}:443"
     environment:
       EVAL_DOMAIN: ${EVAL_DOMAIN:?Set the VM DNS hostname without a URL scheme}
     volumes:

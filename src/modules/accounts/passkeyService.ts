@@ -29,10 +29,11 @@ async function consume(ticket: string, mode?: Pending["mode"]): Promise<Pending>
   const value = await redisClient.getDel("auth:challenge:" + digest(ticket));
   if (!value) throw invalid();
   const pending = JSON.parse(value) as Pending;
-  if (mode && pending.mode !== mode) throw invalid();
+  if (pending.account.role !== "admin" || (mode && pending.mode !== mode)) throw invalid();
   return pending;
 }
 export async function beginPasskey(account: Account) {
+  if (account.role !== "admin") throw invalid();
   const { rows: [record] } = await pool.query<{ mfa_generation: number; credential_id: string | null }>(
     "SELECT c.mfa_generation,p.credential_id FROM account_credentials c LEFT JOIN account_passkeys p ON p.actor_id=c.actor_id WHERE c.actor_id=$1", [account.id],
   );
@@ -110,7 +111,7 @@ export async function issueEnrollment(email: string, recover: boolean) {
     const { rows: [account] } = await client.query<Account>(
       `SELECT ${accountColumns} FROM account_credentials c JOIN actors a ON a.id=c.actor_id WHERE c.email=$1 FOR UPDATE OF c`, [email],
     );
-    if (!account || account.role === "customer") throw invalid();
+    if (!account || account.role !== "admin") throw invalid();
     const { rowCount } = await client.query("SELECT 1 FROM account_passkeys WHERE actor_id=$1", [account.id]);
     if (rowCount && !recover) throw Errors.conflict("PASSKEY_EXISTS", "Explicit recovery is required");
     await client.query("UPDATE account_credentials SET mfa_generation=mfa_generation+1 WHERE actor_id=$1", [account.id]);

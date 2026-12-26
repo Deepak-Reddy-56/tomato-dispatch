@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { env } from "../../config/env.js";
+import { pool } from "../../config/database.js";
 import { redisClient } from "../../config/redis.js";
 import { limitRequests } from "../../plugins/rateLimit.js";
 import { AppError, Errors } from "../../utils/errors.js";
@@ -13,7 +14,6 @@ import {
   identitySchema,
   provisionAccount,
   provisionSchema,
-  newToken,
 } from "./accountService.js";
 
 import { createSession, revokeSession, revokeAllSessions, rotateSession, requireApplicationSession, type Session } from "./sessionService.js";
@@ -86,12 +86,17 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       if (!env.ENABLE_CUSTOMER_SIGNUP)
-        throw Errors.forbidden("Customer registration is disabled");
-      const { age_confirmed: _, ...input } = identitySchema.extend({ age_confirmed: z.literal(true) }).parse(request.body);
+        throw Errors.forbidden("Public registration is disabled");
+      const { age_confirmed: _, role, ...input } = identitySchema.extend({
+        age_confirmed: z.literal(true),
+        role: z.enum(["customer", "restaurant", "rider"]).default("customer"),
+      }).parse(request.body);
       await limitIdentity("register-global", "all", 60, 60);
       await limitIdentity("register-email", input.email, 3, 3600);
-      const account = await provisionAccount({ ...input, role: "customer" }, { ageConfirmed: true });
+      const pendingApproval = role === "restaurant";
+      const account = await provisionAccount({ ...input, role }, { ageConfirmed: true, pendingApproval });
       reply.code(201);
+      if (pendingApproval) return { approval_pending: true, role: "restaurant" };
       return issue(app, reply, await createSession(account));
     },
   );
@@ -110,7 +115,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
         input.email,
         input.password,
       );
-      if (account.role !== "customer") return beginPasskey(account);
+      if (account.role === "admin") return beginPasskey(account);
       return issue(app, reply, await createSession(account));
     },
   );
@@ -173,9 +178,43 @@ export async function registerAccountRoutes(app: FastifyInstance) {
       const input = provisionSchema
         .extend({ role: z.enum(["restaurant", "rider"]) })
         .parse(request.body);
-      const enrollment_code = newToken();
-      const account = await provisionAccount(input, { enrollmentCode: enrollment_code });
-      return reply.code(201).send({ ...account, enrollment_code, enrollment_expires_in: 1800 });
+      const account = await provisionAccount(input);
+      return reply.code(201).send(account);
     },
   );
+  app.get("/api/accounts/pending", {
+    preHandler: app.requireRole("admin"),
+    schema: bearer,
+  }, async (request) => {
+    requireApplicationSession(request.user);
+    await accountForActor(request.user.sub, "admin");
+    const { after } = z.object({ after: z.string().uuid().optional() }).strict().parse(request.query);
+    const { rows } = await pool.query(
+      `SELECT c.actor_id AS id, c.display_name, c.email
+       FROM account_credentials c JOIN actors a ON a.id=c.actor_id
+       WHERE a.role='restaurant' AND c.approval_status='pending'
+         AND ($1::uuid IS NULL OR c.actor_id>$1)
+       ORDER BY c.actor_id LIMIT 51`, [after ?? null],
+    );
+    return { accounts: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null };
+  });
+  app.post("/api/accounts/:id/approve", {
+    preHandler: [sameOrigin, app.requireRole("admin"), limitRequests("account-approve", 30, 60)],
+    schema: bearer,
+    bodyLimit: 1024,
+  }, async (request) => {
+    requireApplicationSession(request.user);
+    await accountForActor(request.user.sub, "admin");
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    z.object({}).strict().parse(request.body ?? {});
+    // Compare-and-set: only pending restaurant applications may be approved.
+    const { rowCount } = await pool.query(
+      `UPDATE account_credentials c SET approval_status='approved', approved_at=now(), approved_by=$2
+       FROM actors a WHERE a.id=c.actor_id AND a.role='restaurant'
+         AND c.actor_id=$1 AND c.approval_status='pending'`, [id, request.user.sub],
+    );
+    if (!rowCount) throw Errors.conflict("NOT_PENDING", "This restaurant has no pending application");
+    return { id, approval_status: "approved" };
+  });
+
 }

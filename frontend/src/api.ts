@@ -14,6 +14,7 @@ export type Session = {
 export type MfaChallenge = { mfa_required: true; mode: "enroll"; ticket: string } | {
   mfa_required: true; mode: "authenticate"; ticket: string; options: PublicKeyCredentialRequestOptionsJSON;
 };
+export type PendingApproval = { approval_pending: true; role: "restaurant" };
 export type EnrollmentOptions = { ticket: string; options: PublicKeyCredentialCreationOptionsJSON };
 export class ApiError extends Error {
   constructor(

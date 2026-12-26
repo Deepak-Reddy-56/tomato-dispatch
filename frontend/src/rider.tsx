@@ -170,9 +170,8 @@ export function Rider() {
   });
   return (
     <>
-      <section className="rider-hero">
+      <section className="rider-hero" id="shift">
         <div>
-          <p className="eyebrow">YOUR DELIVERY SHIFT</p>
           <h1>{gps.sharing ? "Location sharing on" : "Ready to ride?"}</h1>
           <p>
             {gps.sharing
@@ -206,7 +205,7 @@ export function Rider() {
       </div>
       <div className="split">
         <Panel
-          title="Incoming offers"
+          title="Incoming offers" id="offers"
           subtitle="Accept before the server-side 30-second timeout"
         >
           <ErrorText error={offers.error} />
@@ -221,7 +220,7 @@ export function Rider() {
           )}
         </Panel>
         <Panel
-          title="Planned route"
+          title="Planned route" id="route"
           subtitle="Geographic route estimate from dispatch, not road navigation"
         >
           <ErrorText error={route.error} />
@@ -253,7 +252,7 @@ export function Rider() {
         </Panel>
       </div>
       <Panel
-        title="Assigned deliveries"
+        title="Assigned deliveries" id="orders"
         subtitle="Only assigned orders can be picked up or delivered"
       >
         <OrderList

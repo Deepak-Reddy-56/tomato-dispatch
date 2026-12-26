@@ -27,14 +27,16 @@ export function Panel({
   subtitle,
   children,
   className = "",
+  id,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   className?: string;
+  id?: string;
 }) {
   return (
-    <section className={"panel " + className}>
+    <section id={id} className={"panel " + className}>
       <header>
         <h2>{title}</h2>
         {subtitle && <p>{subtitle}</p>}
