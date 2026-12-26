@@ -182,7 +182,7 @@ The support service authorizes order ownership before choosing a read-only tool 
 
 ### Customer and restaurant assistants
 
-The signed-in application has two separate read-only assistants. Customers open **Support → Ask Tomato**, restaurant partners open **Sales analytics → Kitchen insights assistant**. Both require a revocable application session; evaluator actor JWTs do not grant these additional capabilities.
+The signed-in application has two separate read-only assistants. Customers and restaurant partners open the small **Ask Tomato** chat button at the bottom right of their workspace. It stays minimized until opened, retains the latest question and answer during navigation, and clears on sign-out. Customer order support remains available under Support. Both require a revocable application session; evaluator actor JWTs do not grant these additional capabilities.
 
 | Endpoint | Allowed tools |
 | --- | --- |

@@ -44,3 +44,5 @@ restaurant food images or partner verification. Display missing data honestly.
 - Discover shows the existing illustrative food artwork and authentic uploaded dish images when a kitchen has them. Menu features a manually controlled circular photo carousel with real prices; unavailable/missing photos are handled honestly.
 - Restaurant photo editing uses native file selection, secure server conversion, and inline feedback. Sales chart data and exact values are rendered from the existing analytics API.
 - Receipt uses CSS paper reveal, reduced-motion support and print-only actual paid order details.
+
+- A single 50–54px bottom-right assistant button is available to customers and restaurants. The non-modal panel opens on demand, respects the mobile dock and sticky cart, minimizes when navigating, keeps the latest response in memory, and is excluded from printing. No new chat library, polling, or provider calls on open.
