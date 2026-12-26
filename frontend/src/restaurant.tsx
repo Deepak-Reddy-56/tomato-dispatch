@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { json, money, type Item } from "./api";
+import { json, type Item } from "./api";
 import { useAuth } from "./auth";
+import { MenuPrice } from "./menuPrice";
+import { RestaurantPromotions } from "./restaurantPromotions";
+import { RestaurantAnalytics } from "./restaurantAnalytics";
 import {
   Empty,
   ErrorText,
@@ -16,6 +19,7 @@ export function Restaurant() {
   const { api, account } = useAuth();
   const menu = useQuery({
     queryKey: ["menu", account?.id],
+    refetchInterval: 15000,
     queryFn: () =>
       api<{ items: Item[] }>("/api/restaurants/" + account!.id + "/menu"),
   });
@@ -60,6 +64,7 @@ export function Restaurant() {
           )}
         />
       </Panel>
+      <RestaurantAnalytics/>
       <div className="split">
         <Panel title="Menu" id="menu" subtitle="Active items available to customers">
           <ErrorText error={menu.error} />
@@ -70,7 +75,7 @@ export function Restaurant() {
           {menu.data?.items.map((item) => (
             <div className="menu-row" key={item.id}>
               <strong>{item.name}</strong>
-              <span>{money(item.price_cents)}</span>
+              <MenuPrice item={item}/>
             </div>
           ))}
           <form className="form" onSubmit={submit}>
@@ -119,6 +124,7 @@ export function Restaurant() {
           />
         </Panel>
       </div>
+      <RestaurantPromotions items={menu.data?.items ?? []}/>
     </>
   );
 }

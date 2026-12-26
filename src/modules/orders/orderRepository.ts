@@ -1,12 +1,9 @@
 import type { PoolClient } from "pg";
 import { pool } from "../../config/database.js";
+import type { CatalogPrice } from "../restaurants/menuPricing.js";
 import type { OrderStatus } from "./orderState.js";
 
-export type MenuItemRow = {
-  id: string;
-  name: string;
-  price_cents: number;
-};
+export type MenuItemRow = CatalogPrice & { id: string; name: string };
 
 export type OrderRow = {
   id: string;
@@ -20,6 +17,7 @@ export type OrderItemToInsert = {
   name: string;
   quantity: number;
   unitPriceCents: number;
+  baseUnitPriceCents: number;
 };
 
 export type OrderForStatusUpdate = {
@@ -58,9 +56,11 @@ export async function findAvailableMenuItems(
   client: PoolClient,
   restaurantId: string,
   menuItemIds: string[],
+  customerId: string,
 ): Promise<MenuItemRow[]> {
   const result = await client.query<MenuItemRow>(
-    `SELECT menu_items.id, menu_items.name, menu_items.price_cents
+    `SELECT menu_items.id, menu_items.name, menu_items.price_cents,
+            menu_items.discount_percent, menu_items.discount_ends_at
      FROM menu_items
      JOIN actors AS restaurants
        ON restaurants.id = menu_items.restaurant_id
@@ -68,8 +68,11 @@ export async function findAvailableMenuItems(
      WHERE menu_items.restaurant_id = $1
        AND menu_items.id = ANY($2::uuid[])
        AND menu_items.active = true
-     FOR SHARE OF menu_items`,
-    [restaurantId, menuItemIds],
+       AND (NOT EXISTS (SELECT 1 FROM account_credentials WHERE actor_id=$3)
+         OR EXISTS (SELECT 1 FROM account_credentials c JOIN restaurant_locations l ON l.restaurant_id=c.actor_id
+                    WHERE c.actor_id=$1 AND c.approval_status='approved'))
+     ORDER BY menu_items.id FOR SHARE OF menu_items`,
+    [restaurantId, menuItemIds, customerId],
   );
   return result.rows;
 }
@@ -203,16 +206,17 @@ export async function insertOrderItems(
 ): Promise<void> {
   await client.query(
     `INSERT INTO order_items
-       (order_id, menu_item_id, item_name, quantity, unit_price_cents)
-     SELECT $1, menu_item_id, item_name, quantity, unit_price_cents
-     FROM UNNEST($2::uuid[], $3::text[], $4::integer[], $5::integer[])
-       AS item_values(menu_item_id, item_name, quantity, unit_price_cents)`,
+       (order_id, menu_item_id, item_name, quantity, unit_price_cents, base_unit_price_cents)
+     SELECT $1, menu_item_id, item_name, quantity, unit_price_cents, base_unit_price_cents
+     FROM UNNEST($2::uuid[], $3::text[], $4::integer[], $5::integer[], $6::integer[])
+       AS item_values(menu_item_id, item_name, quantity, unit_price_cents, base_unit_price_cents)`,
     [
       orderId,
       items.map((item) => item.menuItemId),
       items.map((item) => item.name),
       items.map((item) => item.quantity),
       items.map((item) => item.unitPriceCents),
+      items.map((item) => item.baseUnitPriceCents),
     ],
   );
 }

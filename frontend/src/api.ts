@@ -69,4 +69,26 @@ export type Order = {
   delivery_request?: DeliveryRequest | null;
 };
 export type OrderPage = { orders: Order[]; next: string | null };
-export type Item = { id: string; name: string; price_cents: number };
+export type Promotion = { discount_percent: number; ends_at: string; savings_cents: number };
+export type Item = {
+  id: string;
+  name: string;
+  price_cents: number;
+  base_price_cents?: number;
+  promotion?: Promotion | null;
+};
+export type Deal = Item & { restaurant_id: string; restaurant_name: string; promotion: Promotion };
+export type Analytics = {
+  period_days: 7 | 30;
+  timezone: string;
+  start_date: string;
+  end_date: string;
+  observed_at: string;
+  summary: {
+    placed_orders: number; completed_orders: number; cancelled_orders: number;
+    revenue_cents: number; discount_cents: number; average_order_cents: number | null;
+  };
+  daily: { date: string; placed_orders: number; completed_orders: number; revenue_cents: number }[];
+  hourly: { hour: number; placed_orders: number }[];
+  top_items: { menu_item_id: string; name: string; quantity: number; revenue_cents: number; discount_cents: number }[];
+};

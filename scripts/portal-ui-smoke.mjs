@@ -156,6 +156,10 @@ try {
   await restaurant
     .getByText("Menu item added.", { exact: true })
     .waitFor({ timeout: 20000 });
+  await restaurant.getByLabel("Menu item", { exact: true }).selectOption({ label: "Demo bowl " + suffix.slice(0, 5) });
+  await restaurant.getByLabel("Discount (%)").fill("20");
+  await restaurant.getByRole("button", { name: "Publish discount" }).click();
+  await restaurant.getByText("Discount published.", { exact: true }).waitFor({ timeout: 20000 });
   await noOverflow(restaurant, 390);
   const rider = await createPage({
     geolocation: { latitude: 40.72, longitude: -74.01 },
@@ -190,7 +194,9 @@ try {
     .getByRole("button", { name: "Create customer account" })
     .click();
   await customer.waitForURL("**/app/customer");
-  await customer.getByRole("button", { name: /Fresh Kitchen/ }).click();
+  await customer.locator(".deal-card").filter({ hasText: "Demo bowl " + suffix.slice(0, 5) })
+    .getByText("20% off", { exact: true }).waitFor({ timeout: 20000 });
+  await customer.getByRole("button", { name: /View Demo bowl.* deal/ }).click();
   await customer.getByRole("button", { name: /Add Demo bowl/ }).click();
   await customer.getByLabel("Delivery latitude").fill("40.721");
   await customer.getByLabel("Delivery longitude").fill("-74.011");
@@ -198,6 +204,7 @@ try {
   await customer
     .getByText("Payment confirmation is required.", { exact: false })
     .waitFor({ timeout: 20000 });
+  await customer.getByText(/placed at 4\.00 units/).waitFor();
   await customer.getByRole("button", { name: "Mock pay" }).click();
   await restaurant
     .getByRole("button", { name: "Accept", exact: true })
@@ -226,6 +233,8 @@ try {
   await customer
     .getByText(/Delivery is confirmed/i)
     .waitFor({ timeout: 20000 });
+  await restaurant.locator("#analytics .metric").filter({ hasText: "Completed sales" })
+    .getByText("4.00 units", { exact: true }).waitFor({ timeout: 35000 });
   await noOverflow(customer, 390);
   await rider.getByRole("button", { name: "Stop sharing" }).click();
   await customer.getByRole("button", { name: "Sign out", exact: true }).click();

@@ -53,3 +53,15 @@ describe("priceOrder", () => {
     );
   });
 });
+
+it("snapshots the base and discounted sold price for every quantity", () => {
+  const end = new Date("2026-12-27T00:00:00Z");
+  const result = priceOrder(input, [
+    { id: input.items[0].menu_item_id, name: "Meal", price_cents: 1001, discount_percent: 20, discount_ends_at: end },
+    { id: input.items[1].menu_item_id, name: "Bread", price_cents: 150 },
+  ], end.getTime()-1);
+  assert.equal(result.totalCents, 1752);
+  assert.equal(result.items[0].baseUnitPriceCents, 1001);
+  assert.equal(result.items[0].unitPriceCents, 801);
+  assert.equal(result.items[1].baseUnitPriceCents, 150);
+});
