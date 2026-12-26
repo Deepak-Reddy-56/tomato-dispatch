@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, json, request, type Account, type Session, type MfaChallenge, type EnrollmentOptions } from "./api";
+import { ApiError, json, request, type Account, type Session, type MfaChallenge, type PendingApproval, type EnrollmentOptions } from "./api";
 
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
@@ -16,7 +16,7 @@ type Auth = {
   account: Account | null;
   checking: boolean;
   initialError: string | null;
-  signIn: (input: object, register?: boolean) => Promise<Account | MfaChallenge>;
+  signIn: (input: object, register?: boolean) => Promise<Account | MfaChallenge | PendingApproval>;
   completeMfa: (challenge: MfaChallenge, code?: string) => Promise<Account>;
   logout: (all?: boolean) => Promise<void>;
   token: () => Promise<string>;
@@ -125,11 +125,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const signIn = useCallback(
     async (input: object, register = false) => {
-      const value = await request<Session | MfaChallenge>(
+      const value = await request<Session | MfaChallenge | PendingApproval>(
         register ? "/api/auth/register" : "/api/auth/login",
         json(input),
       );
-      if ("mfa_required" in value) return value;
+      if ("mfa_required" in value || "approval_pending" in value) return value;
       client.clear();
       setInitialError(null);
       return save(value).account;

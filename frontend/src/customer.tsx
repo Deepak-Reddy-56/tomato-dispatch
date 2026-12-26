@@ -15,8 +15,8 @@ import {
 type Restaurant = {
   id: string;
   name: string;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   has_menu: boolean;
 };
 type Tracking = {
@@ -195,7 +195,7 @@ function TrackingPanel({
 export function Customer() {
   const { api, account } = useAuth();
   const client = useQueryClient();
-  const [restaurant, setRestaurant] = useState<Restaurant | null>(null),
+  const [chosenRestaurant, setRestaurant] = useState<Restaurant | null>(null),
     [cart, setCart] = useState<Record<string, number>>({});
   const [search, setSearch] = useState(""),
     [cursor, setCursor] = useState<string | null>(null),
@@ -206,11 +206,13 @@ export function Customer() {
   const idempotency = useRef<{ fingerprint: string; key: string } | null>(null);
   const restaurants = useQuery({
     queryKey: ["restaurants", cursor],
+    refetchInterval: 15000,
     queryFn: () =>
       api<{ restaurants: Restaurant[]; next: string | null }>(
         "/api/portal/restaurants" + (cursor ? "?after=" + cursor : ""),
       ),
   });
+  const restaurant = restaurants.data?.restaurants.find(r => r.id === chosenRestaurant?.id) ?? chosenRestaurant;
   const menu = useQuery({
     queryKey: ["menu", restaurant?.id],
     queryFn: () =>
@@ -227,7 +229,7 @@ export function Customer() {
       0,
     ) ?? 0;
   const checkout = useAction(async () => {
-    if (!restaurant) throw new Error("Select a restaurant");
+    if (!restaurant || restaurant.latitude === null || restaurant.longitude === null) throw new Error("This kitchen has not completed pickup setup.");
     const body = {
       restaurant_id: restaurant.id,
       items: Object.entries(cart)
@@ -253,10 +255,11 @@ export function Customer() {
     api("/api/portal/orders/" + id + "/mock-payment", json({})),
   );
   function choose(next: Restaurant) {
+    if (restaurant?.id !== next.id) setCart({});
     setRestaurant(next);
-    setCart({});
     setNotice("");
   }
+  const visibleRestaurants = restaurants.data?.restaurants.filter(r => r.name.toLowerCase().includes(search.toLowerCase()));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (Object.values(cart).some((n) => n > 0)) checkout.mutate(undefined);
@@ -265,7 +268,6 @@ export function Customer() {
     <>
       <div className="customer-hero">
         <div>
-          <p className="eyebrow">YOUR NEXT MEAL</p>
           <h1>
             What sounds good,
             <br />
@@ -275,13 +277,11 @@ export function Customer() {
             Explore kitchens, build your order and follow it to your doorstep.
           </p>
         </div>
-        <span className="hero-mark" aria-hidden="true">
-          t.
-        </span>
+
       </div>
       <Panel
-        title="Explore restaurants"
-        subtitle="Registered kitchens with pickup coordinates"
+        title="Explore restaurants" id="explore"
+        subtitle="Approved kitchens on Tomato"
       >
         <label className="search">
           Filter this page
@@ -294,9 +294,8 @@ export function Customer() {
         <ErrorText error={restaurants.error} />
         {restaurants.isPending && <Empty>Loading kitchens…</Empty>}
         <div className="restaurant-grid">
-          {restaurants.data?.restaurants
-            .filter((r) => r.name.toLowerCase().includes(search.toLowerCase()))
-            .map((r) => (
+          {visibleRestaurants
+            ?.map((r) => (
               <button
                 key={r.id}
                 className={
@@ -304,21 +303,20 @@ export function Customer() {
                   (r.id === restaurant?.id ? "selected" : "")
                 }
                 onClick={() => choose(r)}
+                aria-pressed={r.id === restaurant?.id}
               >
                 <span className="restaurant-letter">
                   {r.name.slice(0, 1).toUpperCase()}
                 </span>
                 <div>
                   <strong>{r.name}</strong>
-                  <small>{r.has_menu ? "View menu" : "Menu coming soon"}</small>
+                  <small>{r.latitude === null || r.longitude === null ? "Completing pickup setup" : r.has_menu ? "View menu" : "Menu coming soon"}</small>
                 </div>
-                <span aria-hidden="true">→</span>
+
               </button>
             ))}
         </div>
-        {restaurants.data?.restaurants.length === 0 && (
-          <Empty>No registered kitchens are available yet.</Empty>
-        )}
+        {visibleRestaurants?.length === 0 && <Empty>{search ? "No kitchens match your search on this page." : "No approved kitchens are available yet."}</Empty>}
         <div className="buttons">
           <button
             className="secondary"
@@ -339,6 +337,7 @@ export function Customer() {
       {restaurant && (
         <div className="split">
           <Panel title={restaurant.name + " menu"}>
+            {(restaurant.latitude === null || restaurant.longitude === null) && <p className="callout">This kitchen is not taking orders yet. Check back once its pickup location is ready.</p>}
             <ErrorText error={menu.error} />
             {menu.isPending && <Empty>Loading menu…</Empty>}
             {menu.data?.items.length === 0 && (
@@ -436,7 +435,7 @@ export function Customer() {
               </button>
               <button
                 disabled={
-                  !Object.values(cart).some((n) => n > 0) || checkout.isPending
+                  restaurant.latitude === null || restaurant.longitude === null || !Object.values(cart).some((n) => n > 0) || checkout.isPending
                 }
               >
                 Place order
@@ -462,7 +461,7 @@ export function Customer() {
         </p>
       )}
       <Panel
-        title="Your orders"
+        title="Your orders" id="orders"
         subtitle="Status and payment confirmations from the API"
       >
         <ErrorText error={pay.error} />

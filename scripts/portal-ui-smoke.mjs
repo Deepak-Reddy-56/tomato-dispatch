@@ -76,16 +76,16 @@ async function virtualAuthenticator(page) {
   } });
 }
 async function login(page, role, enroll = true) {
-  if (enroll) await virtualAuthenticator(page);
+  if (role === "admin" && enroll) await virtualAuthenticator(page);
   await page.goto(base.href + "app/login");
   await page.getByLabel("Email", { exact: true }).fill(emails[role]);
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in →" }).click();
-  if (enroll) {
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  if (role === "admin" && enroll) {
     await page.getByLabel("Enrollment code").fill(enrollments[role]);
     assert.ok(!(await page.context().cookies()).some(cookie => cookie.name === "__Host-tomato_session"));
     await page.getByRole("button", { name: "Create passkey" }).click();
-  } else {
+  } else if (role === "admin") {
     await page.getByRole("button", { name: "Verify passkey" }).click();
   }
   await page.waitForURL("**/app/" + role, { timeout: 20000 });
@@ -105,22 +105,29 @@ try {
   await login(admin, "admin");
   const refreshCookie = (await admin.context().cookies()).find(cookie => cookie.name === "__Host-tomato_session");
   assert.ok(refreshCookie?.httpOnly && refreshCookie.secure && refreshCookie.sameSite === "Strict");
-  await admin.getByRole("heading", { name: "Operations centre." }).waitFor();
-  for (const role of ["restaurant", "rider"]) {
-    await admin.getByLabel("Account type").selectOption(role);
-    await admin
-      .getByLabel("Display name")
-      .fill(role === "restaurant" ? "Fresh Kitchen" : "Test Rider");
-    await admin.getByLabel("Email", { exact: true }).fill(emails[role]);
-    await admin.getByLabel("Initial password").fill(password);
-    await admin.getByRole("button", { name: "Provision " + role }).click();
-    await admin
-      .getByText("was provisioned as " + role + ".", { exact: false })
-      .waitFor({ timeout: 20000 });
-    enrollments[role] = await admin.getByLabel("One-time enrollment code").inputValue();
-    assert.equal(enrollments[role].length, 43);
-    await admin.getByRole("button", {name:"Hide code"}).click();
-  }
+  await admin.getByRole("heading", { name: "Operations centre" }).waitFor();
+  const restaurant = await createPage();
+  await restaurant.goto(base.href + "app/login");
+  await restaurant.getByRole("button", { name: "Create an account" }).click();
+  await restaurant.getByRole("radio", { name: /Restaurant/ }).check();
+  await restaurant.getByLabel("Restaurant name").fill("Fresh Kitchen");
+  await restaurant.getByLabel("Email", { exact: true }).fill(emails.restaurant);
+  await restaurant.getByLabel("Password", { exact: true }).fill(password);
+  await restaurant.getByRole("button", { name: "Show password" }).click();
+  assert.equal(await restaurant.getByLabel("Password", { exact: true }).getAttribute("type"), "text");
+  await restaurant.getByRole("button", { name: "Hide password" }).click();
+  assert.equal(await restaurant.getByLabel("Password", { exact: true }).getAttribute("type"), "password");
+  await restaurant.getByLabel("I confirm I am 18 years of age or older.").check();
+  await restaurant.getByRole("button", { name: "Submit application" }).click();
+  await restaurant.getByRole("heading", { name: "Application received." }).waitFor();
+  assert.ok(!(await restaurant.context().cookies()).some(cookie => cookie.name === "__Host-tomato_session"));
+  await restaurant.getByRole("button", { name: "Back to sign in" }).click();
+  await restaurant.getByLabel("Email", { exact: true }).fill(emails.restaurant);
+  await restaurant.getByLabel("Password", { exact: true }).fill(password);
+  await restaurant.getByRole("button", { name: "Sign in", exact: true }).click();
+  await restaurant.getByRole("alert").filter({ hasText: "awaiting administrator approval" }).waitFor();
+  await admin.locator(".application-row").filter({ hasText: emails.restaurant }).getByRole("button", { name: "Approve" }).click({ timeout: 20000 });
+  await admin.getByText("Restaurant approved.", { exact: true }).waitFor();
   await admin.getByRole("button", {name:"Sign out",exact:true}).click();
   await admin.waitForURL("**/app/login");
   await login(admin, "admin", false);
@@ -129,13 +136,12 @@ try {
   // redirected to the server-verified role.
   await admin.goto(base.href + "app/customer");
   await admin.waitForURL("**/app/admin");
-  await admin.getByRole("heading", { name: "Operations centre." }).waitFor();
+  await admin.getByRole("heading", { name: "Operations centre" }).waitFor();
   assert.equal(
     await admin.evaluate(() => localStorage.length + sessionStorage.length),
     0,
   );
-  const restaurant = await createPage();
-  await login(restaurant, "restaurant");
+  await login(restaurant, "restaurant", false);
   await restaurant.getByLabel("Latitude", { exact: true }).fill("40.72");
   await restaurant.getByLabel("Longitude", { exact: true }).fill("-74.01");
   await restaurant.getByRole("button", { name: "Save pickup point" }).click();
@@ -155,7 +161,15 @@ try {
     geolocation: { latitude: 40.72, longitude: -74.01 },
     permissions: ["geolocation"],
   });
-  await login(rider, "rider");
+  await rider.goto(base.href + "app/login");
+  await rider.getByRole("button", { name: "Create an account" }).click();
+  await rider.getByRole("radio", { name: /Deliver food/ }).check();
+  await rider.getByLabel("Name", { exact: true }).fill("Test Rider");
+  await rider.getByLabel("Email", { exact: true }).fill(emails.rider);
+  await rider.getByLabel("Password", { exact: true }).fill(password);
+  await rider.getByLabel("I confirm I am 18 years of age or older.").check();
+  await rider.getByRole("button", { name: "Create rider account" }).click();
+  await rider.waitForURL("**/app/rider");
   await rider.getByRole("button", { name: "Go online" }).click();
   await rider
     .locator(".metric")
@@ -166,7 +180,7 @@ try {
   const customer = await createPage({ viewport: { width: 390, height: 844 } });
   await customer.goto(base.href + "app/login");
   await customer
-    .getByRole("button", { name: "New customer? Create an account" })
+    .getByRole("button", { name: "Create an account" })
     .click();
   await customer.getByLabel("Name", { exact: true }).fill("Test customer");
   await customer.getByLabel("Email", { exact: true }).fill(emails.customer);

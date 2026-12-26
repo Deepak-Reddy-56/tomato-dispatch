@@ -11,10 +11,14 @@ authorization boundary: API role and ownership checks remain authoritative.
 - The `actors` UUID and role remain authoritative for dispatch. New
   `account_credentials` rows connect a real sign-in to that actor; evaluation
   actors never gain credentials or application account access.
-- `POST /api/auth/register` creates only customer accounts when explicitly
-  enabled. An admin can provision restaurant and rider logins through
-  `POST /api/accounts`. Admin creation is operator-only via CLI. There are no
-  seeded passwords or self-service role selection.
+- `POST /api/auth/register` accepts customer (default), rider or restaurant
+  registrations when explicitly enabled. Riders receive capacity two and customers
+  and riders receive ordinary password sessions. Restaurants receive a pending
+  approval record, **not** an access token or refresh cookie. Only an authenticated
+  application admin can approve them. Approval uses an atomic conditional update
+  and records the administrator and timestamp. Admin creation remains CLI-only.
+  Existing restaurant accounts remain approved; no existing accounts are deleted.
+  The admin-only `POST /api/accounts` API remains available for manual provisioning.
 - Passwords use an asynchronous, salted, versioned scrypt hash (N=32768,
   r=8, p=3). Unknown email and wrong password produce the same login error;
   Redis rate limits also bound attempts. See the
@@ -37,9 +41,9 @@ authorization boundary: API role and ownership checks remain authoritative.
   The client serializes refresh within a tab and uses Web Locks across tabs
   where available. Browsers without Web Locks may require re-login on a race.
   Expired families are removed at the actor's next login.
-- Admin, restaurant and rider accounts must complete password + WebAuthn passkey
+- Admin accounts must complete password + WebAuthn passkey
   with authenticator user verification. Password verification alone never
-  issues a privileged JWT or refresh cookie. [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server)
+  issues an admin JWT or refresh cookie. [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server)
   verifies the signature, configured origin/RP ID, challenge, and authenticator
   counter. Redis challenges expire in 180 seconds and are consumed atomically.
   One-time enrollment codes are random, hashed in PostgreSQL, valid for 30
@@ -68,14 +72,15 @@ rebuild and restart the API; generated bundles are loaded once at API startup.
 Docker builds the frontend in its build stage; runtime installs no new packages.
 
 On the Azure evaluation VM, Compose supplies `APP_PUBLIC_ORIGIN=https://$EVAL_DOMAIN`.
-Customer signup defaults to false; set `ENABLE_CUSTOMER_SIGNUP=true` in the
-private `.env.azure` only if you want disposable synthetic customer signup.
+Public signup defaults to false; set `ENABLE_CUSTOMER_SIGNUP=true` in the
+private `.env.azure` to enable disposable customer, rider and restaurant signup.
+The legacy environment variable name is retained for deployment compatibility.
 Do not store real customer/account credentials on the public evaluator VM.
 The evaluation hook and app mock checkout are intentionally restricted to the
 isolated evaluation profile, not production. Physically separate the standard
 application and evaluator databases before real users are onboarded.
 
-After reviewed changes are deployed and migration 017 has succeeded, provision
+After reviewed changes are deployed and migrations have succeeded, provision
 the first admin from your private SSH terminal. This operator command reads
 credentials via stdin; the password is not echoed or passed as a CLI argument:
 
@@ -114,13 +119,21 @@ sign-ins require password and passkey. If a device is lost, an authorized VM
 operator must independently verify the account holder and use the same command
 with `"mode":"recover"` instead; this is destructive to the account's old
 passkey and sessions. An expired unused enrollment can be reissued using
-`enroll`. Each privileged account supports one registered credential.
+`enroll`. Each admin account supports one registered credential. Migration 018 preserves existing admin passkeys and sessions; partner passkeys from migration 017 no longer participate in sign-in.
 
-Provision restaurant and rider accounts in **Onboard partner**. The admin
-gets the 30-minute enrollment code once; share it privately through a separate
-channel from the initial password. Use distinct browser contexts/profiles for
-each role during a walkthrough. Customers use password login and must attest
-that they are 18+. Keep signup disabled outside a disposable evaluation.
+For a walkthrough, open separate incognito browser contexts or profiles for each role:
+1. A customer chooses **Create an account → Order food**; a rider chooses **Deliver food**.
+   Both enter disposable credentials, attest to being 18+, and start a password session.
+2. A restaurant chooses **Restaurant**, enters its business name and disposable
+   credentials, and submits its application. No restaurant session is issued yet.
+3. The admin signs in with their password and passkey, opens **Applications**, reviews
+   the restaurant name and email and selects **Approve**. The restaurant can now sign in.
+4. The restaurant sets pickup coordinates and adds menu items. Approved restaurants
+   appear in the customer directory even before setup, but checkout is disabled in the
+   app until pickup coordinates exist and menu items are selected.
+
+No shared or pre-seeded passwords exist. Existing admins do not need a new
+enrollment. Keep signup disabled outside a disposable evaluation.
 No real payment provider is configured: standard-mode orders stay unpaid
 until the existing signed webhook receives an authorized event.
 
@@ -128,10 +141,10 @@ until the existing signed webhook receives an authorized event.
 
 | Role | Implemented |
 | --- | --- |
-| Customer | Discover registered kitchens, menu/cart with server pricing, idempotent placement, evaluation-only mock checkout, own order history, SSE tracking/ETA and grounded support |
-| Restaurant | Own order list, legal accept/ready/cancel actions, add active menu items, pickup location |
-| Rider | Explicit foreground GPS sharing at 5 s intervals, actual offers with expiry, accept/decline, backend route stops, assigned pickup/deliver actions |
-| Admin | Actual application account/order aggregates, role-limited partner provisioning, recent application orders |
+| Customer | Discover approved kitchens, menu/cart with server pricing, idempotent placement, evaluation-only mock checkout, own order history, SSE tracking/ETA and grounded support |
+| Restaurant | Self-register, await admin approval, own order list, legal accept/ready/cancel actions, add active menu items, pickup location |
+| Rider | Self-register, explicit foreground GPS sharing at 5 s intervals, actual offers with expiry, accept/decline, backend route stops, assigned pickup/deliver actions |
+| Admin | Actual application account/order aggregates, pending restaurant approval with audit fields, recent application orders |
 
 Application lists use authenticated role-scoped keyset queries and exclude
 credential-free evaluator actors. The original dispatcher treats rider and order
@@ -151,16 +164,18 @@ Cookie-mutation endpoints require the same Origin.
 
 | Endpoint | Access |
 | --- | --- |
-| GET /api/auth/config | Public: customer registration flag |
-| POST /api/auth/register | Public, opt-in: email, password, display_name, age_confirmed=true (customer only) |
-| POST /api/auth/login | Public: email, password; privileged response contains MFA ticket only |
+| GET /api/auth/config | Public: registration availability flag |
+| POST /api/auth/register | Public, opt-in: email, password, display_name, age_confirmed=true, optional role customer (default)/restaurant/rider; restaurant gets approval_pending instead of session |
+| POST /api/auth/login | Public: email, password; admin response contains MFA ticket only; pending restaurant receives 403 |
 | POST /api/auth/mfa/enroll | Password-authenticated ticket + one-time enrollment code; returns creation options |
 | POST /api/auth/mfa/verify | One-time ticket + WebAuthn response; returns session only on verification |
 | POST /api/auth/refresh | Refresh cookie; rotates and returns renewed access token |
 | POST /api/auth/logout | Refresh cookie; revoke and clear |
 | POST /api/auth/logout-all | Application JWT + exact Origin; revoke every session for the actor |
 | GET /api/auth/me | Application JWT |
-| POST /api/accounts | Application admin: display_name, email, password, role restaurant/rider, optional capacity; returns one-time enrollment code |
+| POST /api/accounts | Application admin: display_name, email, password, role restaurant/rider, optional capacity; returns account, no partner passkey |
+| GET /api/accounts/pending | Application admin; optional after UUID, lists only pending restaurant applications |
+| POST /api/accounts/:id/approve | Application admin + exact Origin; atomic pending-to-approved change |
 | GET /api/portal/config | Public: isolated mock checkout flag |
 | GET /api/portal/restaurants | Application customer; `limit`, `after` UUID |
 | GET /api/portal/orders | Application role; `limit`, `after` UUID scoped to visible list |
@@ -172,14 +187,18 @@ Other actions use existing API contracts and ownership. No frontend signing
 secret is needed by the new app. For the mandatory external evaluation contract,
 see the main README. New account unit/integration tests and a disposable
 Compose Playwright test exercise signup, login, rotation, logout, role
-restrictions, all four views, mock checkout and actual dispatch/delivery.
+restrictions, approval race, password reveal, all four views, mock checkout and actual dispatch/delivery.
 
 ## Intentional scope
 
 This is an evaluation-quality application foundation, not a claim of production
 identity assurance. Before real deployment: email verification, password change
-and recovery, customer MFA, multi-passkey self-service recovery, account disabling,
+and recovery, customer/partner MFA, multi-passkey self-service recovery, account disabling,
 security-event audit/alerting, automatic session expiry housekeeping, privacy/retention controls, commercial checkout, road maps,
 and background-capable rider application. External AI activation remains deferred.
 
 A stolen live bearer token can still be used until expiry or revocation; TLS, HttpOnly cookies, in-memory JWTs and replay detection reduce risk, not eliminate it. Email ownership and actual age are not verified; duplicate registration can disclose account existence. No password change or email reset provider is configured.
+
+Rider driving licence and DigiLocker identity verification are deliberately deferred.
+No DL numbers, identity-document files or DigiLocker tokens are collected or stored.
+Restaurant approval is manual evaluation onboarding, not business-license verification.

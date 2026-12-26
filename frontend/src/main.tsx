@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -23,30 +23,40 @@ const configs = {
     title: "Operations centre",
     subtitle: "Manage accounts and monitor the delivery lifecycle.",
     nav: "Operations",
+    sections: [["Overview", "overview"], ["Applications", "applications"], ["Orders", "orders"]],
     component: Admin,
   },
   restaurant: {
     title: "Kitchen console",
     subtitle: "Prepare orders, update your menu and coordinate pickups.",
     nav: "Kitchen",
+    sections: [["Kitchen orders", "orders"], ["Menu", "menu"], ["Pickup location", "pickup"]],
     component: Restaurant,
   },
   customer: {
     title: "Your delivery workspace",
     subtitle: "Discover local kitchens and follow your orders.",
     nav: "Discover",
+    sections: [["Explore", "explore"], ["Your orders", "orders"]],
     component: Customer,
   },
   rider: {
     title: "Rider workspace",
     subtitle: "Manage offers, GPS and assigned deliveries.",
     nav: "Deliveries",
+    sections: [["Current shift", "shift"], ["Incoming offers", "offers"], ["Planned route", "route"], ["Deliveries", "orders"]],
     component: Rider,
   },
 };
 function Dashboard({ role }: { role: Role }) {
   const { account, checking, logout } = useAuth();
   const navigate = useNavigate();
+  const [activeSection, setActiveSection] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    const update = () => setActiveSection(window.location.hash.slice(1));
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
   const [error, setError] = useState<unknown>(null),
     [busy, setBusy] = useState(false);
   if (checking)
@@ -74,32 +84,15 @@ function Dashboard({ role }: { role: Role }) {
     }
   }
   return (
-    <div className="workspace">
+    <div className={"workspace workspace-" + role}>
       <a href="#main" className="skip">
         Skip to content
       </a>
       <aside className="sidebar">
         <Brand />
         <nav aria-label="Workspace">
-          <span className="nav-label">WORKSPACE</span>
-          <a href="#main" aria-current="page">
-            <span className="nav-icon" aria-hidden="true">
-              ◫
-            </span>
-            {config.nav}
-          </a>
-          <a href="/docs">
-            <span className="nav-icon" aria-hidden="true">
-              ↗
-            </span>
-            API reference
-          </a>
-          <a href="/">
-            <span className="nav-icon" aria-hidden="true">
-              ↗
-            </span>
-            Evaluation demo
-          </a>
+          {config.sections.map(([label, id], index) => <a key={id} href={"#" + id}
+            aria-current={activeSection === id || (!activeSection && index === 0) ? "location" : undefined}>{label}</a>)}
         </nav>
         <div className="identity">
           <span className="avatar">
@@ -120,20 +113,16 @@ function Dashboard({ role }: { role: Role }) {
       </aside>
       <main id="main" tabIndex={-1} className="main">
         <header className="topbar">
-          <span>Tomato Live / {config.nav}</span>
-          <span className="workspace-pill">{role} account</span>
+          <span>{config.nav}</span>
+          <span className="workspace-pill">{account.display_name}</span>
         </header>
-        {role !== "customer" && (
+        {(role === "admin" || role === "restaurant") && (
           <div className="page-heading">
-            <h1>
-              {config.title}
-              <span className="accent">.</span>
-            </h1>
+            <h1>{config.title}</h1>
             <p>{config.subtitle}</p>
           </div>
         )}
         <View />
-        <footer>Tomato Live · Private account workspace</footer>
       </main>
     </div>
   );
