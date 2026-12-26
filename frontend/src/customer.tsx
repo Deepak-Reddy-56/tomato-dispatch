@@ -1,3 +1,4 @@
+import { Assistant } from "./assistant";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import { MenuPhoto } from "./menuPhoto";
@@ -381,6 +382,7 @@ export function Customer({ section }: { section: string }) {
           <p>
             Explore kitchens, build your order and follow it to your doorstep.
           </p>
+          <Link className="button-link hero-assistant" to="/customer/support">Ask Tomato</Link>
         </div>
 
       </div>
@@ -600,6 +602,7 @@ export function Customer({ section }: { section: string }) {
           unpaid until a valid signed payment arrives.
         </p>
       ))}
+      {section === "support" && <Assistant role="customer" order={selected} clearOrder={()=>setSelected(null)}/>}
       {(section === "orders" || section === "support") && <Panel
         title={section === "support" ? "Order support" : "Your orders"} id="orders"
         subtitle="Status and payment confirmations from the API"

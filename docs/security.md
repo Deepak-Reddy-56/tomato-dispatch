@@ -62,10 +62,7 @@ requiring byte-for-byte image/action reproducibility.
   limit by design; do not blindly trust client-supplied forwarded headers.
   A public production service needs infrastructure-level abuse controls, data
   lifecycle limits and connection quotas.
-- Model mode is opt-in. Only the question is sent to the trusted configured
-  HTTPS provider; actual order facts come from server tools after ownership
-  checks. The question can itself contain sensitive text; do not enter personal
-  details. Use an authorized provider and review its data-handling terms.
+- Model mode is opt-in. The trusted configured HTTPS provider sees a bounded projection of task words and static tool schemas, never the original free-form question or retrieved business records. A dictionary is not a PII detector; avoid submitting personal details and review the provider's terms. Validate the single returned tool name against role-specific allowlists and require strictly empty arguments. Ignore provider prose. Explicit role/session/tenant checks and parameterized queries enforce isolation; phrase-based refusal is not itself a security boundary. Both assistants are read-only, with shared Redis quotas, fixed inference timeout and safe local fallback. No AI response may publish a promotion or change order state.
 
 ## Operations
 

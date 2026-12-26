@@ -19,7 +19,8 @@ flowchart LR
     F --> H[SSE tracking hub]
     R -->|Pub/Sub invalidations| H
     H -->|Authenticated order events| U
-    F --> S[Grounded support tools]
+    F --> S[Grounded order and portal assistants]
+    S -->|Task words only; no records| M[Optional hosted intent model]
     S --> DB
     S --> R
 ```
@@ -93,7 +94,7 @@ erDiagram
 | Same-origin React app | No frontend secrets, no separate CORS deployment | Rebuild and restart API to serve new immutable assets |
 | Server-owned expiring item promotions | Consistent checkout and durable sale snapshots | No stacking, margin/stock forecasts or coupons; user sees final price before mock payment |
 | Bounded, on-demand SQL analytics | Fresh, tenant-scoped aggregate data without extra infrastructure | Not a warehouse; indexes and query budgets need monitoring as per-kitchen volume grows |
-| Mock checkout and local grounded support | No payment or AI provider dependency in baseline evaluation | Commercial payment provider, restaurant/customer AI assistance and external model deployment remain future work until implemented and tested |
+| Mock checkout and local grounded support | No payment or AI provider dependency in baseline evaluation | Commercial payment settlement remains deferred; external inference is optional and must be verified with operator credentials |
 
 The 50,000-order/day assumption is an arrival-rate target, not a claim of
 real-world fleet throughput. Benchmark results and synthetic lifecycle
@@ -106,3 +107,20 @@ limitations are explicitly recorded in [docs/benchmark.md](docs/benchmark.md).
 - PostgreSQL is a pragmatic durable store for this small evaluation deployment, with existing backup/restore coverage. At larger catalog scale, migrate image bytes to private object storage with CDN delivery, upload quotas and lifecycle policies; keep ownership and version metadata in PostgreSQL. This avoids mixing large binary data with the dispatch hot path.
 - Customer receipts use a separate owner-scoped paid-order SQL read model with immutable sale line snapshots. The mandatory evaluator order/menu shapes and dispatch transaction semantics remain unchanged.
 - The React portal uses one mounted role workspace across task routes. Rider GPS lifetime is tied to the role session, not individual routes; customer cart remains in memory during navigation. Route refresh uses the existing same-origin SPA asset allowlist. Only static same-origin CSS and images are loaded.
+
+## Grounded application assistants
+
+```mermaid
+flowchart LR
+    Q[Question + bounded filters] --> A[Role + live session + strict schema + rate limit]
+    A --> I[Intent policy]
+    I -->|Dictionary task words only| G[Optional hosted model]
+    G -->|Exactly one known tool, no arguments| V[Validate selection]
+    I -->|Local fallback| V
+    V --> T[Server-owned read-only tools]
+    T -->|Authenticated subject or public catalog| DB[(PostgreSQL / Redis)]
+    DB --> D[Deterministic answer + chart / items]
+    D --> U[Signed-in role]
+```
+
+The model is outside the authorization boundary. SQL reads use bound parameters, restaurant identity comes only from the verified session, and customer order IDs are checked for ownership. The catalog read model exposes only public approved orderable items; the restaurant read model returns bounded aggregates and discount previews. No model-generated SQL, free-form output, tool arguments, mutations or cross-tenant reads. Role-scoped allowlists and strict input schemas are the controls; phrase-based injection refusals are a user-experience layer, not the security boundary. No new persistent AI conversation model or migration is needed. Request quotas are shared across roles via Redis; provider failure does not block dispatch or application commerce. Trade-offs: constrained intent vocabulary, one tool per request, no multi-turn memory, no external-model visibility into actual sales or menu data, no cost/margin model and no autonomous promotion publishing. Live inference requires an operator-configured account and key; CI uses mocked provider responses.
