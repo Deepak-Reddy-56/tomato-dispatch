@@ -36,3 +36,11 @@ No runtime generative image API is used.
 
 Do not fabricate order counts, estimated delivery promises, star ratings,
 restaurant food images or partner verification. Display missing data honestly.
+
+## Planned application redesign (deferred)
+
+- Replace long single-page role dashboards with task-focused routes: restaurant orders, menu, promotions, analytics and settings; customer discovery, cart, orders and support; rider offers and deliveries; admin operations and account review.
+- Redesign desktop navigation and compact mobile navigation with active destinations, clear hierarchy and appropriate back navigation.
+- Improve native dropdown presentation with accessible, keyboard-operable selectors (searchable item selection where useful), consistent form controls and empty/error states.
+- Add smooth in-page scrolling for relevant anchors and transitions while honoring reduced-motion preferences; preserve scroll/focus when changing routes.
+- Validate responsive layouts, touch targets and keyboard navigation across all roles. Keep these visual changes separate from the currency/availability follow-up.

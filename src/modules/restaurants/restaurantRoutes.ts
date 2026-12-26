@@ -29,16 +29,17 @@ export async function registerRestaurantRoutes(
     async request => {
       const { id } = paramsSchema.parse(request.params);
       const result = await pool.query<MenuRow>(
-        `SELECT id,name,price_cents,discount_percent,discount_ends_at FROM menu_items
-         WHERE restaurant_id=$1 AND active
+        `SELECT id,name,price_cents,discount_percent,discount_ends_at,available FROM menu_items
+         WHERE restaurant_id=$1 AND active AND ($3::boolean OR available)
            AND (NOT $2::boolean OR EXISTS (
              SELECT 1 FROM account_credentials c
              WHERE c.actor_id=$1 AND c.approval_status='approved'
            ))
-         ORDER BY id`, [id, request.user.role === "customer" && Boolean(request.user.sid)],
+         ORDER BY id`, [id, request.user.role === "customer" && Boolean(request.user.sid), Boolean(request.user.sid)],
       );
       const now = Date.now();
-      const items = result.rows.map(item => menuDto(item, now));
+      const ownMenu = request.user.role === "restaurant" && request.user.sub === id;
+      const items = result.rows.map(item => menuDto(item, now, ownMenu));
       // Keep credential-free evaluator menu shape unchanged.
       return { items: request.user.sid ? items : items.map(({id,name,price_cents}) => ({id,name,price_cents})) };
     },

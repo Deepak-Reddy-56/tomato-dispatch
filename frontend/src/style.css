@@ -252,3 +252,9 @@ progress::-moz-progress-bar { background: var(--green); border-radius: 6px; }
 .menu-price del { color: var(--muted); }
 .deal-card { display: grid; align-content: start; gap: 12px; border: 1px solid var(--border); background: #f5f3ed; border-radius: 10px; padding: 14px; min-width: 0; overflow-wrap: anywhere; }
 .promotion-row { flex-wrap: wrap; }
+
+/* Temporary availability is distinct from promotions and catalog deletion. */
+.availability-row { flex-wrap: wrap; }
+.item-details { display: grid; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.item-details .badge { justify-self: start; }
+.badge.unavailable { background: #eee5df; color: #703b2d; }

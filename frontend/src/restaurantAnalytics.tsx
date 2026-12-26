@@ -53,7 +53,7 @@ export function RestaurantAnalytics() {
         <section className="analytics-section">
           <h3>Ordering hours</h3>
           {peak && peak.placed_orders > 0 ? <>
-            <p>Peak: <strong>{hourLabel(peak.hour)}–{hourLabel((peak.hour+1)%24)}</strong> · {peak.placed_orders} orders</p>
+            <p>Peak: <strong>{hourLabel(peak.hour)}–{hourLabel((peak.hour+1)%24)}</strong> · {peak.placed_orders} {peak.placed_orders === 1 ? "order" : "orders"}</p>
             <Bars label="Peak ordering hours" data={data.hourly.filter(row => row.placed_orders > 0).map(row => ({
               key: String(row.hour), label: hourLabel(row.hour), value: row.placed_orders, text: String(row.placed_orders),
             }))}/>
@@ -64,7 +64,7 @@ export function RestaurantAnalytics() {
         <h3>Best-selling items</h3>
         {data.top_items.length ? <ol className="sales-items">{data.top_items.map(item =>
           <li key={item.menu_item_id+":"+item.name}>
-            <div><strong>{item.name}</strong><small>{item.quantity} sold</small></div>
+            <div><strong>{item.name}</strong><small>{item.quantity} {item.quantity === 1 ? "unit" : "units"} sold</small></div>
             <strong>{money(item.revenue_cents)}</strong>
           </li>)}</ol> : <Empty>No paid, delivered items in this period.</Empty>}
       </section>

@@ -151,7 +151,7 @@ try {
   await restaurant
     .getByLabel("Item name")
     .fill("Demo bowl " + suffix.slice(0, 5));
-  await restaurant.getByLabel("Price (units)").fill("5");
+  await restaurant.getByLabel("Price (₹)").fill("5");
   await restaurant.getByRole("button", { name: "Add menu item" }).click();
   await restaurant
     .getByText("Menu item added.", { exact: true })
@@ -198,13 +198,23 @@ try {
     .getByText("20% off", { exact: true }).waitFor({ timeout: 20000 });
   await customer.getByRole("button", { name: /View Demo bowl.* deal/ }).click();
   await customer.getByRole("button", { name: /Add Demo bowl/ }).click();
+  // Simulate a kitchen selling out while this customer has a populated cart.
+  await restaurant.getByRole("button", { name: /Mark unavailable: Demo bowl/ }).click();
+  await restaurant.getByRole("button", { name: /Mark available: Demo bowl/ }).waitFor();
+  await customer.getByRole("button", { name: "Remove unavailable items" }).waitFor({ timeout: 30000 });
+  assert.ok(await customer.getByRole("button", { name: /Add Demo bowl/ }).isDisabled());
+  assert.ok(await customer.getByRole("button", { name: "Place order" }).isDisabled());
+  await customer.getByRole("button", { name: "Remove unavailable items" }).click();
+  await restaurant.getByRole("button", { name: /Mark available: Demo bowl/ }).click();
+  await restaurant.getByRole("button", { name: /Mark unavailable: Demo bowl/ }).waitFor();
+  await customer.getByRole("button", { name: /Add Demo bowl/ }).click({ timeout: 30000 });
   await customer.getByLabel("Delivery latitude").fill("40.721");
   await customer.getByLabel("Delivery longitude").fill("-74.011");
   await customer.getByRole("button", { name: "Place order" }).click();
   await customer
     .getByText("Payment confirmation is required.", { exact: false })
     .waitFor({ timeout: 20000 });
-  await customer.getByText(/placed at 4\.00 units/).waitFor();
+  await customer.getByText(/placed at ₹4\.00/).waitFor();
   await customer.getByRole("button", { name: "Mock pay" }).click();
   await restaurant
     .getByRole("button", { name: "Accept", exact: true })
@@ -234,7 +244,7 @@ try {
     .getByText(/Delivery is confirmed/i)
     .waitFor({ timeout: 20000 });
   await restaurant.locator("#analytics .metric").filter({ hasText: "Completed sales" })
-    .getByText("4.00 units", { exact: true }).waitFor({ timeout: 35000 });
+    .getByText("₹4.00", { exact: true }).waitFor({ timeout: 35000 });
   await noOverflow(customer, 390);
   await rider.getByRole("button", { name: "Stop sharing" }).click();
   await customer.getByRole("button", { name: "Sign out", exact: true }).click();

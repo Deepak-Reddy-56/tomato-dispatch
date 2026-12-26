@@ -122,3 +122,83 @@ test("catalog promotions are tenant-scoped, immutable at checkout and reflected 
   assert.equal(wider.daily.length, 30);
   assert.equal(wider.summary.revenue_cents, 2603);
 });
+
+test("temporary availability is scoped, removes deals, rejects stale checkout and preserves existing orders", async () => {
+  const restaurant = await actor("restaurant"), other = await actor("restaurant"), customer = await actor("customer");
+  await request("PUT", "/api/restaurants/"+restaurant.id+"/location", restaurant.token,
+    { latitude: 12.9, longitude: 77.6 }, 204);
+  const item = await request("POST", "/api/portal/menu", restaurant.token, { name: "Availability fixture", price_cents: 12500 }, 201);
+  const menuPath = "/api/restaurants/"+restaurant.id+"/menu";
+  const availability = "/api/portal/menu/"+item.id+"/availability";
+  const promotion = "/api/portal/menu/"+item.id+"/promotion";
+  const body = { restaurant_id: restaurant.id, delivery_location: { latitude: 12.91, longitude: 77.61 },
+    items: [{ menu_item_id: item.id, quantity: 2 }] };
+  const key = randomUUID();
+  const place = (expected: number, idempotency = randomUUID(), token = customer.token) =>
+    request("POST", "/api/orders", token, body, expected, { "idempotency-key": idempotency });
+  const menu = async (token: string) => (await request("GET", menuPath, token)).items;
+  const getDeal = async () => (await request("GET", "/api/portal/deals?limit=50", customer.token)).deals
+    .find((deal: { id: string }) => deal.id === item.id);
+  const readItem = async (token: string) => (await menu(token)).find((row: { id: string }) => row.id === item.id);
+  const evalResponse = await app.inject({ method: "POST", url: "/api/eval/actors", payload: {
+    riders: 0, restaurants: 0, customers: 1, near: { lat: 12.9, lng: 77.6 }, rider_capacity: 2,
+  }});
+  assert.equal(evalResponse.statusCode, 200, evalResponse.body);
+  const evalCustomer = evalResponse.json().customers[0];
+  actors.push(evalCustomer.id);
+  const credentialFreeRestaurant = app.jwt.sign({ sub: restaurant.id, role: "restaurant" }, { expiresIn: "5m" });
+
+  assert.equal((await readItem(customer.token)).available, true);
+  await request("PUT", availability, other.token, { available: false }, 404);
+  await request("PUT", availability, customer.token, { available: false }, 403);
+  await request("PUT", availability, credentialFreeRestaurant, { available: false }, 401);
+  await request("PUT", availability, restaurant.token, {}, 400);
+  await request("PUT", availability, restaurant.token, { available: "offline" }, 400);
+  const published = await request("PUT", promotion, restaurant.token, { discount_percent: 20, duration_hours: 24 });
+  assert.equal(published.price_cents, 10000);
+  assert.equal((await getDeal()).available, true);
+  assert.deepEqual(await menu(evalCustomer.token), [{ id: item.id, name: item.name, price_cents: 10000 }]);
+  const original = await place(201, key);
+  assert.equal(original.total, 20000);
+
+  // Hold an availability update open while checkout tries to read the menu.
+  // The checkout row lock must recheck availability after the update commits.
+  const lock = await pool.connect();
+  let pendingCheckout: ReturnType<typeof place> | undefined;
+  try {
+    await lock.query("BEGIN");
+    await lock.query("UPDATE menu_items SET available=false WHERE id=$1", [item.id]);
+    pendingCheckout = place(400);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    await lock.query("COMMIT");
+  } catch (error) {
+    await lock.query("ROLLBACK");
+    throw error;
+  } finally { lock.release(); }
+  assert.equal((await pendingCheckout!).error.code, "MENU_ITEM_UNAVAILABLE");
+
+  const unavailable = await request("PUT", availability, restaurant.token, { available: false });
+  assert.equal(unavailable.available, false);
+  assert.equal(unavailable.promotion.ends_at, published.promotion.ends_at);
+  assert.equal((await readItem(restaurant.token)).promotion.discount_percent, 20);
+  const customerItem = await readItem(customer.token);
+  assert.equal(customerItem.available, false);
+  assert.equal(customerItem.price_cents, 12500);
+  assert.equal(customerItem.promotion, null);
+  assert.equal(await getDeal(), undefined);
+  assert.deepEqual(await menu(evalCustomer.token), []);
+  assert.equal((await place(400, randomUUID(), evalCustomer.token)).error.code, "MENU_ITEM_UNAVAILABLE");
+  assert.equal((await place(400)).error.code, "MENU_ITEM_UNAVAILABLE");
+  assert.equal((await request("PUT", promotion, restaurant.token, { discount_percent: 25, duration_hours: 24 }, 409)).error.code, "MENU_ITEM_UNAVAILABLE");
+  assert.deepEqual(await place(201, key), original, "existing idempotent checkout is preserved");
+
+  const resumed = await request("PUT", availability, restaurant.token, { available: true });
+  assert.equal(resumed.available, true);
+  assert.equal(resumed.promotion.ends_at, published.promotion.ends_at);
+  assert.equal((await getDeal()).price_cents, 10000);
+  assert.equal((await place(201)).total, 20000);
+  await request("PUT", availability, restaurant.token, { available: false });
+  await request("DELETE", promotion, restaurant.token);
+  await request("PUT", availability, restaurant.token, { available: true });
+  assert.equal((await place(201)).total, 25000);
+});

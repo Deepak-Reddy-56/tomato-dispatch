@@ -33,6 +33,10 @@ export function Restaurant() {
     setName("");
     setPrice("");
   }, [["menu"]]);
+  const availability = useAction((item: Item) =>
+    api<Item>("/api/portal/menu/" + item.id + "/availability", json({ available: !item.available }, "PUT")),
+    [["menu"], ["deals"], ["restaurants"]],
+  );
   function submit(event: FormEvent) {
     event.preventDefault();
     mutation.mutate(undefined);
@@ -66,18 +70,28 @@ export function Restaurant() {
       </Panel>
       <RestaurantAnalytics/>
       <div className="split">
-        <Panel title="Menu" id="menu" subtitle="Active items available to customers">
+        <Panel title="Menu" id="menu" subtitle="Manage your menu and pause ordering when an item is sold out or not prepared.">
           <ErrorText error={menu.error} />
           {menu.isPending && <Empty>Loading menu…</Empty>}
           {menu.data?.items.length === 0 && (
             <Empty>Add the first item to your menu.</Empty>
           )}
           {menu.data?.items.map((item) => (
-            <div className="menu-row" key={item.id}>
-              <strong>{item.name}</strong>
-              <MenuPrice item={item}/>
+            <div className="menu-row availability-row" key={item.id}>
+              <div className="item-details">
+                <strong>{item.name}</strong>
+                <MenuPrice item={item}/>
+                <span className={item.available ? "badge green" : "badge unavailable"}>{item.available ? "Available" : "Unavailable"}</span>
+              </div>
+              <button type="button" className="secondary" disabled={availability.isPending}
+                aria-label={(item.available ? "Mark unavailable: " : "Mark available: ") + item.name}
+                onClick={() => availability.mutate(item)}>
+                {item.available ? "Mark unavailable" : "Mark available"}
+              </button>
             </div>
           ))}
+          <ErrorText error={availability.error}/>
+          {availability.isSuccess && <p className="success" role="status">Menu availability updated.</p>}
           <form className="form" onSubmit={submit}>
             <label>
               Item name
@@ -89,7 +103,7 @@ export function Restaurant() {
               />
             </label>
             <label>
-              Price (units)
+              Price (₹)
               <input
                 type="number"
                 step=".01"

@@ -265,14 +265,21 @@ export function Customer() {
     queryKey: ["portal-config"],
     queryFn: () => api<{ mock_payments: boolean }>("/api/portal/config"),
   });
+  const availableIds = new Set(menu.data?.items.filter(item => item.available).map(item => item.id));
+  const blockedIds = menu.data
+    ? Object.keys(cart).filter(id => cart[id] > 0 && !availableIds.has(id))
+    : [];
+  const cartQuantity = Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
   const total =
     menu.data?.items.reduce(
-      (sum, item) => sum + (cart[item.id] ?? 0) * item.price_cents,
+      (sum, item) => sum + (item.available ? (cart[item.id] ?? 0) * item.price_cents : 0),
       0,
     ) ?? 0;
   const savings = menu.data?.items.reduce((sum,item) => sum + (cart[item.id] ?? 0)*(item.promotion?.savings_cents ?? 0),0) ?? 0;
   const checkout = useAction(async () => {
     if (!restaurant || !restaurant.pickup_ready) throw new Error("This kitchen has not completed pickup setup.");
+    if (!menu.data || menu.isError || blockedIds.length)
+      throw new Error("Review your cart and remove unavailable items before checkout.");
     const body = {
       restaurant_id: restaurant.id,
       items: Object.entries(cart)
@@ -283,10 +290,21 @@ export function Customer() {
     const fingerprint = JSON.stringify(body);
     if (idempotency.current?.fingerprint !== fingerprint)
       idempotency.current = { fingerprint, key: crypto.randomUUID() };
-    const order = await api<{ id: string; total: number }>("/api/orders", {
-      ...json(body),
-      headers: { "Idempotency-Key": idempotency.current.key },
-    });
+    let order: { id: string; total: number };
+    try {
+      order = await api("/api/orders", {
+        ...json(body),
+        headers: { "Idempotency-Key": idempotency.current.key },
+      });
+    } catch (error) {
+      // A basket can become stale between the last catalog poll and checkout.
+      // Refresh both read models; keep the cart so the customer can review it.
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["menu", restaurant.id] }),
+        client.invalidateQueries({ queryKey: ["deals"] }),
+      ]);
+      throw error;
+    }
     idempotency.current = null;
     setCart({});
     setNotice(
@@ -306,7 +324,7 @@ export function Customer() {
   const visibleRestaurants = restaurants.data?.restaurants.filter(r => r.name.toLowerCase().includes(search.toLowerCase()));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (Object.values(cart).some((n) => n > 0)) checkout.mutate(undefined);
+    if (cartQuantity > 0 && !blockedIds.length) checkout.mutate(undefined);
   };
   return (
     <>
@@ -354,7 +372,7 @@ export function Customer() {
                 </span>
                 <div>
                   <strong>{r.name}</strong>
-                  <small>{!r.pickup_ready ? "Completing pickup setup" : r.has_menu ? "View menu" : "Menu coming soon"}</small>
+                  <small>{!r.pickup_ready ? "Completing pickup setup" : r.has_menu ? "View menu" : "No items available"}</small>
                 </div>
 
               </button>
@@ -405,6 +423,7 @@ export function Customer() {
                 <div>
                   <b>{item.name}</b>
                   <MenuPrice item={item}/>
+                  {!item.available && <span className="badge unavailable">Unavailable</span>}
                 </div>
                 <div className="quantity">
                   <button
@@ -423,6 +442,7 @@ export function Customer() {
                   <span>{cart[item.id] ?? 0}</span>
                   <button
                     aria-label={"Add " + item.name}
+                    disabled={!item.available}
                     onClick={() =>
                       setCart((current) => ({
                         ...current,
@@ -441,6 +461,16 @@ export function Customer() {
             subtitle="Prices confirmed by the backend at checkout"
           >
             <form className="form" onSubmit={submit}>
+              <div className="total">
+                <span>Quantity</span>
+                <strong>{cartQuantity} {cartQuantity === 1 ? "item" : "items"}</strong>
+              </div>
+              {blockedIds.length > 0 && <div className="callout" role="status">
+                <p>Some items in your cart are unavailable. Remove them before placing an order. The total below excludes them.</p>
+                <button type="button" className="secondary" onClick={() => setCart(current =>
+                  Object.fromEntries(Object.entries(current).filter(([id]) => !blockedIds.includes(id)))
+                )}>Remove unavailable items</button>
+              </div>}
               <div className="total">
                 <span>Estimated total</span>
                 <strong>{money(total)}</strong>
@@ -493,7 +523,7 @@ export function Customer() {
               </button>
               <button
                 disabled={
-                  !restaurant.pickup_ready || !menu.data || menu.isError || !Object.values(cart).some((n) => n > 0) || checkout.isPending
+                  !restaurant.pickup_ready || !menu.data || menu.isError || cartQuantity === 0 || blockedIds.length > 0 || checkout.isPending
                 }
               >
                 Place order

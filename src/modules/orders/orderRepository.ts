@@ -68,6 +68,7 @@ export async function findAvailableMenuItems(
      WHERE menu_items.restaurant_id = $1
        AND menu_items.id = ANY($2::uuid[])
        AND menu_items.active = true
+       AND menu_items.available = true
        AND (NOT EXISTS (SELECT 1 FROM account_credentials WHERE actor_id=$3)
          OR EXISTS (SELECT 1 FROM account_credentials c JOIN restaurant_locations l ON l.restaurant_id=c.actor_id
                     WHERE c.actor_id=$1 AND c.approval_status='approved'))

@@ -50,7 +50,11 @@ export const json = (body: unknown, method = "POST"): RequestInit => ({
   method,
   body: JSON.stringify(body),
 });
-export const money = (cents: number) => (cents / 100).toFixed(2) + " units";
+// API field names are retained for compatibility; values are integer paise.
+const inr = new Intl.NumberFormat("en-IN", {
+  style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+export const money = (paise: number) => inr.format(paise / 100);
 export const short = (id: string) => "#" + id.slice(0, 8);
 export const titleCase = (value: string) =>
   value
@@ -74,6 +78,7 @@ export type Item = {
   id: string;
   name: string;
   price_cents: number;
+  available: boolean;
   base_price_cents?: number;
   promotion?: Promotion | null;
 };
