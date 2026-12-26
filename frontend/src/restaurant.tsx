@@ -1,4 +1,4 @@
-import { Assistant } from "./assistant";
+import { FloatingAssistant } from "./assistant";
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { json, type Item } from "./api";
@@ -70,7 +70,7 @@ export function Restaurant({ section }: { section: string }) {
           )}
         />
       </Panel>}
-      {section === "analytics" && <><RestaurantAnalytics/><Assistant role="restaurant"/></>}
+      {section === "analytics" && <RestaurantAnalytics/>}
       {section === "menu" && <Panel title="Menu items" id="menu" subtitle="Manage your menu and pause ordering when an item is sold out or not prepared.">
           <ErrorText error={menu.error} />
           {menu.isPending && <Empty>Loading menu…</Empty>}
@@ -140,6 +140,7 @@ export function Restaurant({ section }: { section: string }) {
           />
         </Panel>}
       {section === "promotions" && <RestaurantPromotions items={menu.data?.items ?? []}/>}
+      <FloatingAssistant role="restaurant"/>
     </>
   );
 }

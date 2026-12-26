@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { json, money, short, type Item, type Order } from "./api";
 import { useAuth } from "./auth";
-import { Panel, ErrorText } from "./components";
+import { ErrorText } from "./components";
+import { NavIcon } from "./navigation";
 import { MenuPrice } from "./menuPrice";
 import { MenuPhoto } from "./menuPhoto";
 
@@ -49,10 +50,76 @@ function DataChart({ chart }: { chart: Chart }) {
   </section>;
 }
 
-export function Assistant({ role, order, clearOrder }: { role: "customer" | "restaurant"; order?: Order | null; clearOrder?: () => void }) {
+type AssistantProps = { role: "customer" | "restaurant"; order?: Order | null; clearOrder?: () => void };
+
+/** One launcher per role workspace. Minimize without discarding the latest answer. */
+export function FloatingAssistant({ aboveCart = false, ...props }: AssistantProps & { aboveCart?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [visited, setVisited] = useState(false);
+  const { pathname, search } = useLocation();
+  const panelId = useId();
+  const titleId = useId();
+  const launcher = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const restoreFocus = useRef(false);
+
+  // A menu/promotion link should reveal the destination, not obscure it.
+  useEffect(() => { setOpen(false); }, [pathname, search]);
+  useEffect(() => {
+    if (open) closeButton.current?.focus({ preventScroll: true });
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      launcher.current?.focus({ preventScroll: true });
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    // Submitting can temporarily disable the focused button, leaving focus on
+    // the body. Escape still closes chat without stealing focus from other UI.
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const focused = document.activeElement;
+      if (focused !== document.body && focused && !panel.current?.contains(focused)) return;
+      event.preventDefault();
+      restoreFocus.current = true;
+      setOpen(false);
+    }
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [open]);
+
+  function close() {
+    restoreFocus.current = true;
+    setOpen(false);
+  }
+
+  return <>
+    <button ref={launcher} type="button" className={"assistant-launcher" + (aboveCart ? " above-cart" : "")}
+      hidden={open} aria-label="Open Tomato assistant" aria-expanded={open} aria-controls={panelId}
+      title="Ask Tomato" onClick={() => { setVisited(true); setOpen(true); }}>
+      <NavIcon name="support"/>
+    </button>
+    <section ref={panel} id={panelId} className="assistant-window" hidden={!open} role="dialog" aria-modal="false"
+      aria-labelledby={titleId}>
+      <header className="assistant-header">
+        <h2 id={titleId}>{props.role === "customer" ? "Ask Tomato" : "Kitchen insights"}</h2>
+        <button ref={closeButton} type="button" className="assistant-close" aria-label="Close Tomato assistant" onClick={close}>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      {visited && <Assistant {...props}/>}
+    </section>
+  </>;
+}
+
+function Assistant({ role, order, clearOrder }: AssistantProps) {
   const { api } = useAuth();
   const [question,setQuestion]=useState(""), [last,setLast]=useState("");
   const [budget,setBudget]=useState(""), [dish,setDish]=useState("");
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const filtersRef = useRef<HTMLDetailsElement>(null);
   const query = useMutation({
     mutationFn: async (prompt: string) => {
       const body = {question:prompt, ...(role==="customer" ? {
@@ -66,54 +133,63 @@ export function Assistant({ role, order, clearOrder }: { role: "customer" | "res
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!question.trim() || query.isPending) return;
-    setLast(question.trim());
-    query.mutate(question.trim());
+    const prompt = question.trim();
+    setLast(prompt);
+    setQuestion("");
+    if (filtersRef.current) filtersRef.current.open = false;
+    query.mutate(prompt, { onError: () => setQuestion(current => current || prompt) });
   }
   const response = query.data;
-  return <Panel title={role==="customer" ? "Ask Tomato" : "Kitchen insights assistant"}
-    subtitle={role==="customer" ? "Find meals and current deals, or check your order." : "Explore your own delivered sales and preview discounts."}
-    className="assistant-panel">
-    <div className="assistant-examples" aria-label="Suggested questions">
-      {examples[role].map(prompt=><button key={prompt} type="button" className="secondary" disabled={query.isPending}
-        onClick={()=>setQuestion(prompt)}>{prompt}</button>)}
+  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [last, response, query.isPending]);
+  return <>
+    <div className="assistant-body" ref={bodyRef} tabIndex={0} aria-label="Assistant responses">
+      {!last && <>
+        <p className="muted">{role === "customer" ? "Find meals, deals or check your order." : "Explore your sales and preview discounts."}</p>
+        <div className="assistant-examples" aria-label="Suggested questions">
+          {examples[role].map(prompt => <button key={prompt} type="button" className="secondary"
+            onClick={() => setQuestion(prompt)}>{prompt}</button>)}
+        </div>
+      </>}
+      {last && <div className="assistant-answer" aria-live="polite">
+        <div className="assistant-question">{last}</div>
+        {query.isPending && <p role="status" className="muted">Checking live data…</p>}
+        <ErrorText error={query.error}/>
+        {response && !query.isPending && <div className="assistant-reply">
+          <div className="assistant-meta"><strong>Tomato</strong><span className="badge green">{response.mode === "model" ? "Model-assisted" : "Local mode"}</span></div>
+          <p>{response.answer}</p>
+          {response.items && response.items.length > 0 && <div className="assistant-items">
+            {response.items.map(item=><article className="assistant-item" key={item.id}>
+              <MenuPhoto item={item}/><div><strong>{item.name}</strong><small>{item.restaurant_name}</small><MenuPrice item={item}/>
+              <Link className="text-link" to={"/customer/menu?restaurant="+item.restaurant_id}>View menu</Link></div>
+            </article>)}
+          </div>}
+          {response.chart && <DataChart chart={response.chart}/>}
+          {response.candidates && response.candidates.length>0 && <div className="assistant-previews">
+            <h3>Discount scenarios</h3>
+            <p className="muted small">{response.fulfilled_orders} paid, delivered orders in the selected period.</p>
+            {response.candidates.map(item=><article key={item.item_id}>
+              <div><strong>{item.name}</strong><small>{item.units_sold} units sold</small></div>
+              <div><del>{money(item.base_price_cents)}</del> <strong>{money(item.proposed_price_cents)}</strong><small>{item.proposed_discount_percent}% off · save {money(item.savings_cents)}</small></div>
+            </article>)}
+            <Link className="text-link" to="/restaurant/promotions">Review promotions</Link>
+          </div>}
+          <small className="muted">Checked {new Date(response.observed_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"})} IST{response.order_id ? " · Order "+short(response.order_id) : ""}</small>
+        </div>}
+      </div>}
     </div>
-    {role==="customer" && order && <div className="assistant-selected"><span>Selected order {short(order.id)}</span><button type="button" className="secondary" onClick={clearOrder}>Clear</button></div>}
-    <form className="form" onSubmit={submit}>
-      <label>Your question<textarea value={question} rows={3} maxLength={500} required placeholder={role==="customer" ? "What sounds good today?" : "Ask about sales, items or ordering hours"} onChange={e=>setQuestion(e.target.value)}/></label>
-      {role==="customer" && <details className="chart-values">
+    <form className="form assistant-composer" onSubmit={submit}>
+      {role === "customer" && order && <div className="assistant-selected"><small>Selected order {short(order.id)}</small><button type="button" className="secondary" onClick={clearOrder}>Clear</button></div>}
+      {role === "customer" && <details className="chart-values" ref={filtersRef}>
         <summary>Optional meal filters</summary>
-        <div className="two">
+        <div className="assistant-filters">
           <label>Max price per item (₹)<input type="number" min="0.01" max="100000" step=".01" value={budget} onChange={e=>setBudget(e.target.value)}/></label>
           <label>Dish name<input maxLength={60} placeholder="e.g. dosa" value={dish} onChange={e=>setDish(e.target.value)}/></label>
         </div>
       </details>}
-      <button type="submit" disabled={!question.trim() || query.isPending}>{query.isPending?"Checking data…":"Ask Tomato"}</button>
+      <label>Your question<textarea value={question} rows={2} maxLength={500} required
+        placeholder={role === "customer" ? "What sounds good today?" : "Ask about your kitchen"}
+        onChange={e => setQuestion(e.target.value)}/></label>
+      <button type="submit" disabled={!question.trim() || query.isPending}>{query.isPending ? "Checking data…" : "Ask Tomato"}</button>
     </form>
-    <ErrorText error={query.error}/>
-    {query.isPending && <p role="status" className="muted">Reading live application data…</p>}
-    {response && !query.isPending && <div className="assistant-answer" aria-live="polite">
-      <div className="assistant-question">{last}</div>
-      <div className="assistant-reply">
-        <div className="assistant-meta"><strong>Tomato</strong><span className="badge green">{response.mode === "model" ? "Model-assisted" : "Local mode"}</span></div>
-        <p>{response.answer}</p>
-        {response.items && response.items.length > 0 && <div className="assistant-items">
-          {response.items.map(item=><article className="assistant-item" key={item.id}>
-            <MenuPhoto item={item}/><div><strong>{item.name}</strong><small>{item.restaurant_name}</small><MenuPrice item={item}/>
-            <Link className="text-link" to={"/customer/menu?restaurant="+item.restaurant_id}>View menu</Link></div>
-          </article>)}
-        </div>}
-        {response.chart && <DataChart chart={response.chart}/>}
-        {response.candidates && response.candidates.length>0 && <div className="assistant-previews">
-          <h3>Discount scenarios</h3>
-          <p className="muted small">{response.fulfilled_orders} paid, delivered orders in the selected period.</p>
-          {response.candidates.map(item=><article key={item.item_id}>
-            <div><strong>{item.name}</strong><small>{item.units_sold} units sold</small></div>
-            <div><del>{money(item.base_price_cents)}</del> <strong>{money(item.proposed_price_cents)}</strong><small>{item.proposed_discount_percent}% off · save {money(item.savings_cents)}</small></div>
-          </article>)}
-          <Link className="text-link" to="/restaurant/promotions">Review promotions</Link>
-        </div>}
-        <small className="muted">Checked {new Date(response.observed_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"})} IST{response.order_id ? " · Order "+short(response.order_id) : ""}</small>
-      </div>
-    </div>}
-  </Panel>;
+  </>;
 }

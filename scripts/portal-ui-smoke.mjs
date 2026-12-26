@@ -106,6 +106,7 @@ try {
   const refreshCookie = (await admin.context().cookies()).find(cookie => cookie.name === "__Host-tomato_session");
   assert.ok(refreshCookie?.httpOnly && refreshCookie.secure && refreshCookie.sameSite === "Strict");
   await admin.getByRole("heading", { name: "Operations centre" }).waitFor();
+  assert.equal(await admin.getByRole("button", { name: "Open Tomato assistant" }).count(), 0);
   const restaurant = await createPage();
   await restaurant.goto(base.href + "app/login");
   await restaurant.getByRole("button", { name: "Create an account" }).click();
@@ -139,6 +140,7 @@ try {
   await admin.goto(base.href + "app/customer");
   await admin.waitForURL("**/app/admin");
   await admin.getByRole("heading", { name: "Operations centre" }).waitFor();
+  assert.equal(await admin.getByRole("button", { name: "Open Tomato assistant" }).count(), 0);
   assert.equal(
     await admin.evaluate(() => localStorage.length + sessionStorage.length),
     0,
@@ -190,6 +192,7 @@ try {
     .getByText("Online", { exact: true })
     .waitFor({ timeout: 20000 });
   await noOverflow(rider, 390);
+  assert.equal(await rider.getByRole("button", { name: "Open Tomato assistant" }).count(), 0);
   const customer = await createPage({ viewport: { width: 390, height: 844 } });
   await customer.goto(base.href + "app/login");
   await customer
@@ -203,19 +206,45 @@ try {
     .getByRole("button", { name: "Create customer account" })
     .click();
   await customer.waitForURL("**/app/customer");
-  await customer.getByRole("link",{name:"Support",exact:true}).click();
+  const openAssistant = customer.getByRole("button", { name: "Open Tomato assistant" });
+  const customerAssistant = customer.getByRole("dialog", { name: "Ask Tomato" });
+  let assistantRequests = 0;
+  customer.on("request", req => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/portal/customer/assistant") assistantRequests++;
+  });
+  await openAssistant.waitFor();
+  assert.ok(!(await customerAssistant.isVisible()), "assistant must be minimized initially");
+  await openAssistant.click();
+  await customerAssistant.waitFor();
+  assert.equal(assistantRequests, 0, "opening the panel must not invoke AI");
   await customer.getByLabel("Your question").fill("What are today's best deals?");
   await customer.getByText("Optional meal filters",{exact:true}).click();
   await customer.getByLabel("Dish name").fill("Demo bowl " + suffix.slice(0,5));
   await customer.getByRole("button",{name:"Ask Tomato",exact:true}).click();
   await customer.locator(".assistant-item").filter({hasText:"Demo bowl "+suffix.slice(0,5)}).waitFor();
   assert.ok((await customer.locator(".assistant-reply").innerText()).includes("₹4.00"));
+  await noOverflow(customer,320);
+  assert.equal(assistantRequests, 1, "one question invokes exactly one request");
+  await customer.keyboard.press("Escape");
+  await customerAssistant.waitFor({ state:"hidden" });
+  await customer.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Open Tomato assistant");
+  await openAssistant.click();
+  assert.ok((await customer.locator(".assistant-reply").innerText()).includes("₹4.00"), "minimized result is retained");
+  assert.equal(assistantRequests, 1);
   await noOverflow(customer,390);
   await customer.getByRole("link",{name:"Deals",exact:true}).click();
+  await customerAssistant.waitFor({ state:"hidden" });
+  await openAssistant.waitFor();
   await customer.locator(".deal-card").filter({ hasText: "Demo bowl " + suffix.slice(0, 5) })
     .getByText("20% off", { exact: true }).waitFor({ timeout: 20000 });
   await customer.getByRole("button", { name: /View Demo bowl.* deal/ }).click();
   await customer.getByRole("button", { name: /Add Demo bowl/ }).click();
+  const cartRibbon = customer.locator(".cart-ribbon");
+  await cartRibbon.waitFor();
+  await cartRibbon.scrollIntoViewIfNeeded();
+  const cartBox = await cartRibbon.boundingBox(), chatBox = await openAssistant.boundingBox();
+  assert.ok(cartBox && chatBox && (cartBox.y >= chatBox.y + chatBox.height || chatBox.y >= cartBox.y + cartBox.height ||
+    cartBox.x >= chatBox.x + chatBox.width || chatBox.x >= cartBox.x + cartBox.width), "launcher does not cover cart ribbon");
   // Simulate a kitchen selling out while this customer has a populated cart.
   await restaurant.getByRole("link",{name:"Menu",exact:true}).click();
   await customer.getByRole("link",{name:"Cart",exact:true}).click();
@@ -290,10 +319,15 @@ try {
   await restaurant.getByRole("link",{name:"Sales analytics",exact:true}).click();
   await restaurant.locator("#analytics .metric").filter({ hasText: "Completed sales" })
     .getByText("₹4.00", { exact: true }).waitFor({ timeout: 35000 });
+  await restaurant.getByRole("button", { name: "Open Tomato assistant" }).click();
+  await restaurant.getByRole("dialog", { name:"Kitchen insights" }).waitFor();
   await restaurant.getByLabel("Your question").fill("Show my sales this week");
   await restaurant.getByRole("button",{name:"Ask Tomato",exact:true}).click();
   await restaurant.locator(".assistant-reply").getByText(/gross sales/).waitFor();
   assert.ok((await restaurant.locator(".assistant-reply").innerText()).includes("₹4.00"));
+  await noOverflow(restaurant,320);
+  await restaurant.getByRole("button", { name: "Close Tomato assistant" }).click();
+  await restaurant.getByRole("dialog", {name:"Kitchen insights"}).waitFor({state:"hidden"});
   await noOverflow(customer, 390);
   await rider.getByRole("button", { name: "Stop sharing" }).click();
   await customer.getByRole("link",{name:"Receipt",exact:true}).click();
