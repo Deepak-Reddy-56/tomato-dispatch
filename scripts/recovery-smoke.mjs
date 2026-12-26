@@ -9,7 +9,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const execute = promisify(execFile);
 const base = new URL(process.env.EVAL_BASE_URL ?? "https://localhost");
-if (base.origin !== "https://localhost" || base.href !== "https://localhost/" ||
+// The CI runner publishes 443 on a free loopback port instead of occupying
+// host port 443. Keep the destructive test locked to the exact configured
+// localhost HTTPS origin (including that port), never an arbitrary host.
+const expectedOrigin = "https://localhost" + (process.env.EVAL_HTTPS_ORIGIN_SUFFIX ?? "");
+if (base.protocol !== "https:" || base.hostname !== "localhost" ||
+    base.origin !== expectedOrigin || base.href !== expectedOrigin + "/" ||
     process.env.EVAL_DOMAIN !== "localhost" || process.env.CONFIRM_RECOVERY_TEST !== "true") {
   throw new Error("Recovery tests require CONFIRM_RECOVERY_TEST=true and the disposable localhost tomato-ci stack");
 }

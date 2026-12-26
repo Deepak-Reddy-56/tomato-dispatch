@@ -11,7 +11,6 @@ jobs:
     timeout-minutes: 15
     env:
       EVAL_DOMAIN: localhost
-      EVAL_BASE_URL: https://localhost
       ENABLE_CUSTOMER_SIGNUP: "true"
       POSTGRES_PASSWORD: ci-eval-db-only
       JWT_SECRET: ci-only-azure-evaluation-fixture-not-a-deployment-secret
@@ -22,31 +21,50 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Allocate isolated loopback ports
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import socket
+
+          # Hold both sockets until both ports are allocated to ensure
+          # distinct, currently unused ports. The runner owns the CI stack.
+          with socket.socket() as http, socket.socket() as https:
+              http.bind(("127.0.0.1", 0))
+              https.bind(("127.0.0.1", 0))
+              http_port = http.getsockname()[1]
+              https_port = https.getsockname()[1]
+              with open(os.environ["GITHUB_ENV"], "a") as env:
+                  print(f"EVAL_HTTP_BIND=127.0.0.1:{http_port}", file=env)
+                  print(f"EVAL_HTTPS_BIND=127.0.0.1:{https_port}", file=env)
+                  print(f"EVAL_HTTPS_ORIGIN_SUFFIX=:{https_port}", file=env)
+                  print(f"EVAL_BASE_URL=https://localhost:{https_port}", file=env)
+          PYTHON
       - name: Build and start isolated stack
         run: docker compose -f compose.azure.yaml -p tomato-ci up -d --build --wait --wait-timeout 180
       - name: Trust local Caddy CA and smoke actual HTTPS API
         run: |
           for i in {1..30}; do
             if docker compose -f compose.azure.yaml -p tomato-ci cp caddy:/data/caddy/pki/authorities/local/root.crt /tmp/tomato-ca.crt \
-              && curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/ready; then
+              && curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/ready"; then
               break
             fi
             sleep 2
           done
-          curl --cacert /tmp/tomato-ca.crt --fail --silent -D /tmp/tomato-headers.txt -o /dev/null https://localhost/health
+          curl --cacert /tmp/tomato-ca.crt --fail --silent -D /tmp/tomato-headers.txt -o /dev/null "$EVAL_BASE_URL/health"
           grep -qi '^x-content-type-options: nosniff' /tmp/tomato-headers.txt
           grep -qi '^strict-transport-security: max-age=31536000' /tmp/tomato-headers.txt
           NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run smoke:eval
-          curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/ | grep -q "Dispatch control room"
-          curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/demo/app.js > /tmp/tomato-demo.js
+          curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/" | grep -q "Dispatch control room"
+          curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/demo/app.js" > /tmp/tomato-demo.js
           node --check /tmp/tomato-demo.js
           for asset in client.js route-map.js; do
-            curl --cacert /tmp/tomato-ca.crt --fail --silent "https://localhost/demo/$asset" > "/tmp/$asset"
+            curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/demo/$asset" > "/tmp/$asset"
             node --check "/tmp/$asset"
           done
-          curl --cacert /tmp/tomato-ca.crt --fail --silent https://localhost/demo/preview.png -o /tmp/tomato-preview.png
+          curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/demo/preview.png" -o /tmp/tomato-preview.png
           curl --cacert /tmp/tomato-ca.crt --fail --silent --compressed -H 'Accept-Encoding: gzip' \
-            -D /tmp/tomato-encoding.txt -o /dev/null https://localhost/demo/style.css
+            -D /tmp/tomato-encoding.txt -o /dev/null "$EVAL_BASE_URL/demo/style.css"
           grep -qi '^content-encoding: gzip' /tmp/tomato-encoding.txt
       - name: Install development browser test dependencies
         run: |
