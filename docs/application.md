@@ -269,3 +269,11 @@ A stolen live bearer token can still be used until expiry or revocation; TLS, Ht
 Rider driving licence and DigiLocker identity verification are deliberately deferred.
 No DL numbers, identity-document files or DigiLocker tokens are collected or stored.
 Restaurant approval is manual evaluation onboarding, not business-license verification.
+
+## Task-focused portal and menu photographs
+
+The role workspace at `/app/{role}` remains the default sign-in destination. The dock links to separate pages, with browser back/forward and reload supported. Customer pages: Explore, Deals, Menu (restaurant query parameter), Cart, Your orders, Support and paid Receipt. Restaurant pages: kitchen orders, menu, promotions, sales analytics and pickup location; rider pages: current shift, offers, planned route and deliveries; admin pages: overview, applications and orders. GPS sharing stays active when the rider navigates inside their workspace. A page reload intentionally resets in-memory cart/GPS state; no access tokens or cart contents are written to browser storage.
+
+Restaurants can upload, replace or remove their own dish photos in Menu. JPEG/PNG/WebP uploads up to 2 MiB and 12 megapixels are decoded server-side and re-encoded as WebP, longest edge ≤1024 px and maximum stored size 300 KiB. EXIF is stripped, orientation normalized and animation/SVG rejected. Conversion is limited to two concurrent operations per API process, with per-restaurant rate limiting. Only approved, active catalog items have public versioned photo URLs. Missing photos display an honest placeholder. No third-party image calls, URLs or filesystem uploads. The photo lives in PostgreSQL and is included in existing backups; no new Azure service or credential is needed.
+
+The receipt page is available for a customer's own paid orders only. It uses immutable line item snapshots and the stored order total, including known discount savings; no invented tax, fee or receipt data. The browser Print / save PDF action prints just the receipt. Older orders without promotion snapshots omit unknown savings. The receipt is a payment record for the mock evaluation checkout, not a tax invoice.

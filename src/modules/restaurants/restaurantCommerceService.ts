@@ -1,14 +1,15 @@
+import { photoUrl } from "./photoUrl.js";
 import { pool, withTransaction } from "../../config/database.js";
 import { Errors } from "../../utils/errors.js";
 import { calculateMenuPrice, canDiscount, type CatalogPrice } from "./menuPricing.js";
 
-export type MenuRow = CatalogPrice & { id: string; name: string; available: boolean };
+export type MenuRow = CatalogPrice & { id: string; name: string; available: boolean; photo_revision?: string | null };
 export function menuDto(row: MenuRow, now: number, showUnavailablePromotion = false) {
   // A customer cannot redeem a promotion on an unavailable item; the
   // restaurant owner may still inspect and end the original promotion.
   const price = calculateMenuPrice(row.available || showUnavailablePromotion
     ? row : { price_cents: row.price_cents }, now);
-  return { id: row.id, name: row.name, available: row.available, ...price };
+  return { id: row.id, name: row.name, available: row.available, ...(row.photo_revision !== undefined ? { photo_url: photoUrl(row.id, row.photo_revision) } : {}), ...price };
 }
 
 export async function setMenuAvailability(restaurantId: string, itemId: string, available: boolean) {
@@ -57,8 +58,9 @@ export async function listActiveDeals(limit: number) {
   // Never return account emails, customer data or private business statistics.
   const { rows } = await pool.query<MenuRow & { restaurant_id: string; restaurant_name: string }>(
     `SELECT m.id,m.name,m.price_cents,m.discount_percent,m.discount_ends_at,m.available,
-        m.restaurant_id,c.display_name AS restaurant_name
+        m.restaurant_id,c.display_name AS restaurant_name,p.revision AS photo_revision
      FROM menu_items m
+     LEFT JOIN menu_item_photos p ON p.menu_item_id=m.id
      JOIN account_credentials c ON c.actor_id=m.restaurant_id AND c.approval_status='approved'
      JOIN actors a ON a.id=c.actor_id AND a.role='restaurant'
      JOIN restaurant_locations l ON l.restaurant_id=m.restaurant_id

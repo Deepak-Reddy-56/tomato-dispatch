@@ -14,6 +14,30 @@ function Bars({ data, label }: { data: Bar[]; label: string }) {
     </div>)}
   </div>;
 }
+// Actual values from the bounded analytics endpoint. The SVG visual is paired
+// with accessible exact values under an expandable table.
+function SalesChart({ data }: { data: Analytics["daily"] }) {
+  const max = Math.max(1, ...data.map(row => row.revenue_cents));
+  const slot = 480 / Math.max(1, data.length);
+  return <>
+    <svg className="sales-chart" viewBox="0 0 500 190" role="img" aria-label="Completed sales by order placement date">
+      {[30,70,110,150].map(y => <line key={y} x1="10" x2="490" y1={y} y2={y} stroke="#ded9cf" strokeDasharray="3 4"/>)}
+      {data.map((row,index) => {
+        const h = row.revenue_cents / max * 120;
+        return <g key={row.date}>
+          <rect x={10 + index * slot + slot * .18} y={150-h} width={slot*.64} height={h} rx="3" fill="#276349"><title>{row.date}: {money(row.revenue_cents)}</title></rect>
+          {(index === 0 || index === data.length-1 || data.length <= 7 || index % 7 === 0) &&
+            <text x={10 + (index+.5)*slot} y="173" textAnchor="middle" fill="#625d54" fontSize="10">{row.date.slice(5)}</text>}
+        </g>;
+      })}
+    </svg>
+    <details className="chart-values"><summary>Daily sales values</summary>
+      <table><thead><tr><th scope="col">Date</th><th scope="col">Delivered</th><th scope="col">Sales</th></tr></thead>
+        <tbody>{data.map(row=><tr key={row.date}><th scope="row">{row.date}</th><td>{row.completed_orders}</td><td>{money(row.revenue_cents)}</td></tr>)}</tbody>
+      </table>
+    </details>
+  </>;
+}
 const hourLabel = (hour: number) => String(hour).padStart(2,"0") + ":00";
 export function RestaurantAnalytics() {
   const { api, account } = useAuth();
@@ -25,7 +49,7 @@ export function RestaurantAnalytics() {
   });
   const data = query.data;
   const peak = data ? [...data.hourly].sort((a,b) => b.placed_orders-a.placed_orders || a.hour-b.hour)[0] : null;
-  return <Panel title="Sales analytics" id="analytics" subtitle="Your kitchen only. Sales reflect paid, delivered orders.">
+  return <Panel title="Sales performance" id="analytics" subtitle="Your kitchen only. Sales reflect paid, delivered orders.">
     <div className="buttons">
       {([7,30] as const).map(value => <button key={value} className={days === value ? "primary" : "secondary"}
         aria-pressed={days === value} onClick={() => setDays(value)}>Last {value} days</button>)}
@@ -45,10 +69,7 @@ export function RestaurantAnalytics() {
       <div className="split analytics-charts">
         <section className="analytics-section">
           <h3>Daily sales</h3>
-          <Bars label="Completed sales by order placement date" data={data.daily.map(row => ({
-            key: row.date, label: row.date.slice(5), value: row.revenue_cents,
-            text: money(row.revenue_cents) + " · " + row.completed_orders + " delivered",
-          }))}/>
+          <SalesChart data={data.daily}/>
         </section>
         <section className="analytics-section">
           <h3>Ordering hours</h3>

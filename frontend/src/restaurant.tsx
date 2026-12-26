@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { json, type Item } from "./api";
 import { useAuth } from "./auth";
+import { MenuPhotoEditor } from "./menuPhoto";
 import { MenuPrice } from "./menuPrice";
 import { RestaurantPromotions } from "./restaurantPromotions";
 import { RestaurantAnalytics } from "./restaurantAnalytics";
@@ -15,7 +16,7 @@ import {
   useAction,
 } from "./components";
 
-export function Restaurant() {
+export function Restaurant({ section }: { section: string }) {
   const { api, account } = useAuth();
   const menu = useQuery({
     queryKey: ["menu", account?.id],
@@ -43,7 +44,7 @@ export function Restaurant() {
   }
   return (
     <>
-      <Panel
+      {section === "orders" && <Panel
         title="Kitchen orders" id="orders"
         subtitle="Orders update automatically. Accept only paid orders, then mark them ready."
       >
@@ -67,10 +68,9 @@ export function Restaurant() {
             </>
           )}
         />
-      </Panel>
-      <RestaurantAnalytics/>
-      <div className="split">
-        <Panel title="Menu" id="menu" subtitle="Manage your menu and pause ordering when an item is sold out or not prepared.">
+      </Panel>}
+      {section === "analytics" && <RestaurantAnalytics/>}
+      {section === "menu" && <Panel title="Menu items" id="menu" subtitle="Manage your menu and pause ordering when an item is sold out or not prepared.">
           <ErrorText error={menu.error} />
           {menu.isPending && <Empty>Loading menu…</Empty>}
           {menu.data?.items.length === 0 && (
@@ -78,6 +78,7 @@ export function Restaurant() {
           )}
           {menu.data?.items.map((item) => (
             <div className="menu-row availability-row" key={item.id}>
+              <MenuPhotoEditor item={item}/>
               <div className="item-details">
                 <strong>{item.name}</strong>
                 <MenuPrice item={item}/>
@@ -122,9 +123,9 @@ export function Restaurant() {
               </p>
             )}
           </form>
-        </Panel>
-        <Panel
-          title="Pickup location" id="pickup"
+        </Panel>}
+        {section === "pickup" && <Panel
+          title="Manage pickup point" id="pickup"
           subtitle="Set the actual pickup point before accepting orders"
         >
           <LocationForm
@@ -136,9 +137,8 @@ export function Restaurant() {
               )
             }
           />
-        </Panel>
-      </div>
-      <RestaurantPromotions items={menu.data?.items ?? []}/>
+        </Panel>}
+      {section === "promotions" && <RestaurantPromotions items={menu.data?.items ?? []}/>}
     </>
   );
 }

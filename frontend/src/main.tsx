@@ -6,6 +6,9 @@ import {
   Route,
   Navigate,
   useNavigate,
+  useLocation,
+  Link,
+  useNavigationType,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "./auth";
@@ -17,46 +20,43 @@ import { Customer } from "./customer";
 import { Rider } from "./rider";
 import type { Role } from "./api";
 import "./style.css";
+import { destinations, NavIcon } from "./navigation";
 
 const configs = {
   admin: {
     title: "Operations centre",
     subtitle: "Manage accounts and monitor the delivery lifecycle.",
-    nav: "Operations",
-    sections: [["Overview", "overview"], ["Applications", "applications"], ["Orders", "orders"]],
     component: Admin,
   },
   restaurant: {
     title: "Kitchen console",
     subtitle: "Prepare orders, update your menu and coordinate pickups.",
-    nav: "Kitchen",
-    sections: [["Kitchen orders", "orders"], ["Sales analytics", "analytics"], ["Menu", "menu"], ["Promotions", "promotions"], ["Pickup location", "pickup"]],
     component: Restaurant,
   },
   customer: {
     title: "Your delivery workspace",
     subtitle: "Discover local kitchens and follow your orders.",
-    nav: "Discover",
-    sections: [["Explore", "explore"], ["Deals", "deals"], ["Your orders", "orders"]],
     component: Customer,
   },
   rider: {
     title: "Rider workspace",
     subtitle: "Manage offers, GPS and assigned deliveries.",
-    nav: "Deliveries",
-    sections: [["Current shift", "shift"], ["Incoming offers", "offers"], ["Planned route", "route"], ["Deliveries", "orders"]],
     component: Rider,
   },
 };
 function Dashboard({ role }: { role: Role }) {
   const { account, checking, logout } = useAuth();
   const navigate = useNavigate();
-  const [activeSection, setActiveSection] = useState(() => window.location.hash.slice(1));
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const sections = destinations[role];
+  const [, , pathSection] = location.pathname.split("/");
+  const section = pathSection || sections[0][1];
+  const selectedSection = section === "menu" && role === "customer" ? "explore" : section === "receipt" ? "orders" : section;
   useEffect(() => {
-    const update = () => setActiveSection(window.location.hash.slice(1));
-    window.addEventListener("hashchange", update);
-    return () => window.removeEventListener("hashchange", update);
-  }, []);
+    if (navigationType !== "POP") window.scrollTo({ top: 0, behavior: "instant" });
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, [location.pathname, navigationType]);
   const [error, setError] = useState<unknown>(null),
     [busy, setBusy] = useState(false);
   if (checking)
@@ -88,41 +88,37 @@ function Dashboard({ role }: { role: Role }) {
       <a href="#main" className="skip">
         Skip to content
       </a>
-      <aside className="sidebar">
-        <Brand />
-        <nav aria-label="Workspace">
-          {config.sections.map(([label, id], index) => <a key={id} href={"#" + id}
-            aria-current={activeSection === id || (!activeSection && index === 0) ? "location" : undefined}>{label}</a>)}
-        </nav>
-        <div className="identity">
-          <span className="avatar">
-            {account.display_name.slice(0, 1).toUpperCase()}
-          </span>
-          <div>
-            <b>{account.display_name}</b>
-            <small>{role}</small>
-          </div>
-        </div>
-        <div className="session-actions">
-          <button className="secondary" onClick={() => void signOut()} disabled={busy}>
-            {busy ? "Signing out…" : "Sign out"}
-          </button>
-          <button className="link" onClick={() => void signOut(true)} disabled={busy}>Sign out all devices</button>
-        </div>
-        <ErrorText error={error} />
-      </aside>
+      <nav className="dock" aria-label="Workspace">
+        {sections.map(([label, id], index) => <Link key={id}
+          to={"/" + role + (index === 0 ? "" : "/" + id)}
+          aria-label={label} aria-current={selectedSection === id ? "page" : undefined}
+          className="dock-link">
+          <NavIcon name={id}/><span>{label}</span>
+        </Link>)}
+      </nav>
       <main id="main" tabIndex={-1} className="main">
-        <header className="topbar">
-          <span>{config.nav}</span>
-          <span className="workspace-pill">{account.display_name}</span>
+        <header className="topbar portal-topbar">
+          <Brand />
+          <div className="account-toolbar">
+            <span className="workspace-pill">{account.display_name}</span>
+            <details className="account-menu">
+              <summary aria-label="Account and session"><span className="avatar">{account.display_name.slice(0,1).toUpperCase()}</span></summary>
+              <div className="account-menu-body">
+                <strong>{account.display_name}</strong><small>{role}</small>
+                <button className="secondary" onClick={() => void signOut()} disabled={busy}>{busy ? "Signing out…" : "Sign out"}</button>
+                <button className="link" onClick={() => void signOut(true)} disabled={busy}>Sign out all devices</button>
+                <ErrorText error={error}/>
+              </div>
+            </details>
+          </div>
         </header>
         {(role === "admin" || role === "restaurant") && (
           <div className="page-heading">
-            <h1>{config.title}</h1>
-            <p>{config.subtitle}</p>
+            <h1>{section === sections[0][1] ? config.title : sections.find(([,id]) => id === section)?.[0]}</h1>
+            {section === sections[0][1] && <p>{config.subtitle}</p>}
           </div>
         )}
-        <View />
+        <View section={section} />
       </main>
     </div>
   );
@@ -143,7 +139,7 @@ function App() {
             {(["customer", "restaurant", "rider", "admin"] as Role[]).map(
               (role) => (
                 <Route
-                  path={"/" + role}
+                  path={"/" + role + "/*"}
                   key={role}
                   element={<Dashboard role={role} />}
                 />

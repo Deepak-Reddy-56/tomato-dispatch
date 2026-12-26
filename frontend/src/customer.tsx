@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useNavigate, useLocation, Link } from "react-router-dom";
+import { MenuPhoto } from "./menuPhoto";
+import { ReceiptPrinter } from "./receipt";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./auth";
 import { MenuPrice } from "./menuPrice";
@@ -18,6 +21,7 @@ type Restaurant = {
   name: string;
   pickup_ready: boolean;
   has_menu: boolean;
+  featured_photo_url?: string | null;
 };
 type Tracking = {
   status: string;
@@ -228,9 +232,30 @@ function TrackingPanel({
     </Panel>
   );
 }
-export function Customer() {
+function FeaturedDish({ items, onAdd }: { items: Item[]; onAdd: (id: string) => void }) {
+  const [index, setIndex] = useState(0);
+  const featured = items.filter(i => i.available && i.photo_url);
+  const item = featured[index % Math.max(1,featured.length)];
+  if (!item) return null;
+  return <section className="featured-dish" aria-label="Featured menu photos">
+    <div className="featured-copy"><h2>{item.name}</h2><MenuPrice item={item}/>
+      <button className="featured-add" onClick={()=>onAdd(item.id)}>Add featured dish</button>
+      {featured.length > 1 && <div className="carousel-controls">
+        <button className="secondary" aria-label="Previous dish" onClick={() => setIndex((index + featured.length - 1) % featured.length)}>←</button>
+        <span aria-live="polite">{index % featured.length + 1} / {featured.length}</span>
+        <button className="secondary" aria-label="Next dish" onClick={() => setIndex((index + 1) % featured.length)}>→</button>
+      </div>}
+    </div>
+    <MenuPhoto key={item.id} item={item} className="featured-photo"/>
+  </section>;
+}
+export function Customer({ section }: { section: string }) {
   const { api, account } = useAuth();
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const receiptId = location.pathname.split("/")[3] ?? "";
+  const [menuSearch, setMenuSearch] = useState("");
   const [chosenRestaurant, setRestaurant] = useState<Restaurant | null>(null),
     [cart, setCart] = useState<Record<string, number>>({});
   const [search, setSearch] = useState(""),
@@ -248,7 +273,21 @@ export function Customer() {
         "/api/portal/restaurants" + (cursor ? "?after=" + cursor : ""),
       ),
   });
-  const restaurant = restaurants.data?.restaurants.find(r => r.id === chosenRestaurant?.id) ?? chosenRestaurant;
+  const routeRestaurant = new URLSearchParams(location.search).get("restaurant");
+  const restaurantId = section === "menu" ? routeRestaurant ?? chosenRestaurant?.id : chosenRestaurant?.id;
+  const detail = useQuery({
+    queryKey: ["restaurant-detail", restaurantId],
+    enabled: !!restaurantId,
+    queryFn: () => api<Restaurant>("/api/portal/restaurants/" + restaurantId),
+    refetchInterval: 15000,
+  });
+  const restaurant = detail.data ?? (chosenRestaurant?.id === restaurantId ? chosenRestaurant : null);
+  useEffect(() => {
+    if (detail.data && chosenRestaurant?.id !== detail.data.id) {
+      setRestaurant(detail.data);
+      setCart({});
+    }
+  }, [detail.data, chosenRestaurant?.id]);
   const menu = useQuery({
     queryKey: ["menu", restaurant?.id],
     queryFn: () =>
@@ -258,6 +297,7 @@ export function Customer() {
   });
   const deals = useQuery({
     queryKey: ["deals",account!.id],
+    enabled: section === "deals",
     queryFn: () => api<{ deals: Deal[] }>("/api/portal/deals"),
     refetchInterval: 15000,
   });
@@ -277,7 +317,7 @@ export function Customer() {
     ) ?? 0;
   const savings = menu.data?.items.reduce((sum,item) => sum + (cart[item.id] ?? 0)*(item.promotion?.savings_cents ?? 0),0) ?? 0;
   const checkout = useAction(async () => {
-    if (!restaurant || !restaurant.pickup_ready) throw new Error("This kitchen has not completed pickup setup.");
+    if (!restaurant || !restaurant.pickup_ready || detail.isError) throw new Error("This kitchen has not completed pickup setup.");
     if (!menu.data || menu.isError || blockedIds.length)
       throw new Error("Review your cart and remove unavailable items before checkout.");
     const body = {
@@ -312,6 +352,7 @@ export function Customer() {
       (order.total !== total ? " The price changed; review the final total before paying." : ""),
     );
     await client.invalidateQueries({ queryKey: ["orders"] });
+    navigate("/customer/orders");
   });
   const pay = useAction((id: string) =>
     api("/api/portal/orders/" + id + "/mock-payment", json({})),
@@ -320,6 +361,8 @@ export function Customer() {
     if (restaurant?.id !== next.id) setCart({});
     setRestaurant(next);
     setNotice("");
+    setMenuSearch("");
+    navigate("/customer/menu?restaurant=" + next.id);
   }
   const visibleRestaurants = restaurants.data?.restaurants.filter(r => r.name.toLowerCase().includes(search.toLowerCase()));
   const submit = (event: FormEvent) => {
@@ -328,7 +371,7 @@ export function Customer() {
   };
   return (
     <>
-      <div className="customer-hero">
+      {section === "explore" && <><div className="customer-hero">
         <div>
           <h1>
             What sounds good,
@@ -367,9 +410,8 @@ export function Customer() {
                 onClick={() => choose(r)}
                 aria-pressed={r.id === restaurant?.id}
               >
-                <span className="restaurant-letter">
-                  {r.name.slice(0, 1).toUpperCase()}
-                </span>
+                {r.featured_photo_url ? <img className="restaurant-photo" src={r.featured_photo_url} alt={"Menu dish from " + r.name} loading="lazy" decoding="async"/> :
+                <span className="restaurant-letter">{r.name.slice(0, 1).toUpperCase()}</span>}
                 <div>
                   <strong>{r.name}</strong>
                   <small>{!r.pickup_ready ? "Completing pickup setup" : r.has_menu ? "View menu" : "No items available"}</small>
@@ -395,32 +437,36 @@ export function Customer() {
             Next page
           </button>
         </div>
-      </Panel>
-      <Panel title="Available deals" id="deals" subtitle="Live discounts at kitchens taking orders">
+      </Panel></>}
+      {section === "deals" && <Panel title="Available deals" id="deals" subtitle="Live discounts at kitchens taking orders">
         <ErrorText error={deals.error}/>
         {deals.isPending && <Empty>Finding deals…</Empty>}
         {deals.data?.deals.length === 0 && <Empty>No active discounts right now.</Empty>}
         <div className="restaurant-grid">
           {deals.data?.deals.map(deal => <article className="deal-card" key={deal.id}>
-            <div><strong>{deal.name}</strong><small>{deal.restaurant_name}</small><MenuPrice item={deal}/></div>
+            <MenuPhoto item={deal}/><div><strong>{deal.name}</strong><small>{deal.restaurant_name}</small><MenuPrice item={deal}/></div>
             <button className="secondary" aria-label={"View "+deal.name+" deal"} onClick={() => choose({
               id:deal.restaurant_id,name:deal.restaurant_name,pickup_ready:true,has_menu:true,
             })}>View menu</button>
           </article>)}
         </div>
-      </Panel>
-      {restaurant && (
-        <div className="split">
+      </Panel>}
+      {section === "menu" && <ErrorText error={detail.error}/>}
+      {section === "menu" && !restaurant && <Empty>Choose a kitchen to view its menu. <Link className="text-link" to="/customer">Explore kitchens</Link></Empty>}
+      {section === "menu" && restaurant && <>
+          <div className="menu-toolbar"><Link className="text-link" to="/customer">← Explore kitchens</Link><Link className="button-link" to="/customer/cart">Cart · {cartQuantity}</Link></div>
+          <FeaturedDish key={restaurant.id} items={menu.data?.items ?? []} onAdd={id => setCart(current => ({...current,[id]:Math.min(100,(current[id]??0)+1)}))}/>
           <Panel title={restaurant.name + " menu"}>
+            <label className="search">Find a dish<input value={menuSearch} onChange={e=>setMenuSearch(e.target.value)} placeholder="Search menu"/></label>
             {(!restaurant.pickup_ready) && <p className="callout">This kitchen is not taking orders yet. Check back once its pickup location is ready.</p>}
             <ErrorText error={menu.error} />
             {menu.isPending && <Empty>Loading menu…</Empty>}
             {menu.data?.items.length === 0 && (
               <Empty>No active menu items.</Empty>
             )}
-            {menu.data?.items.map((item) => (
-              <div className="menu-row" key={item.id}>
-                <div>
+            {menu.data?.items.filter(item=>item.name.toLowerCase().includes(menuSearch.toLowerCase())).map((item) => (
+              <div className="menu-row dish-row" key={item.id}>
+                <MenuPhoto item={item}/><div>
                   <b>{item.name}</b>
                   <MenuPrice item={item}/>
                   {!item.available && <span className="badge unavailable">Unavailable</span>}
@@ -456,11 +502,19 @@ export function Customer() {
               </div>
             ))}
           </Panel>
-          <Panel
+          {cartQuantity > 0 && <Link className="cart-ribbon" to="/customer/cart"><span>{cartQuantity} {cartQuantity === 1 ? "item" : "items"} · {money(total)}</span><strong>View cart →</strong></Link>}
+      </>}
+      {section === "cart" && !restaurant && <Empty>Your cart is empty. <Link className="text-link" to="/customer">Explore kitchens</Link></Empty>}
+      {section === "cart" && restaurant && <Panel
             title="Your cart"
             subtitle="Prices confirmed by the backend at checkout"
           >
             <form className="form" onSubmit={submit}>
+              <Link className="text-link" to={"/customer/menu?restaurant=" + restaurant.id}>← Continue shopping</Link>
+              {menu.data?.items.filter(i => cart[i.id] > 0).map(item => <div className="cart-line" key={item.id}>
+                <span><strong>{item.name}</strong><small>{cart[item.id]} × {money(item.price_cents)}</small></span>
+                <button type="button" className="secondary" aria-label={"Remove one " + item.name} onClick={() => setCart(current => ({...current,[item.id]:Math.max(0,(current[item.id]??0)-1)}))}>−</button>
+              </div>)}
               <div className="total">
                 <span>Quantity</span>
                 <strong>{cartQuantity} {cartQuantity === 1 ? "item" : "items"}</strong>
@@ -523,22 +577,20 @@ export function Customer() {
               </button>
               <button
                 disabled={
-                  !restaurant.pickup_ready || !menu.data || menu.isError || cartQuantity === 0 || blockedIds.length > 0 || checkout.isPending
+                  !restaurant.pickup_ready || detail.isError || !menu.data || menu.isError || cartQuantity === 0 || blockedIds.length > 0 || checkout.isPending
                 }
               >
                 Place order
               </button>
               <ErrorText error={checkout.error} />
             </form>
-          </Panel>
-        </div>
-      )}
+          </Panel>}
       {notice && (
         <p role="status" className="callout">
           {notice}
         </p>
       )}
-      {config.data?.mock_payments ? (
+      {(section === "cart" || section === "orders") && (config.data?.mock_payments ? (
         <p className="callout">
           Evaluation checkout uses mock payments only. No money is charged.
         </p>
@@ -547,9 +599,9 @@ export function Customer() {
           A real checkout provider has not been configured. New orders remain
           unpaid until a valid signed payment arrives.
         </p>
-      )}
-      <Panel
-        title="Your orders" id="orders"
+      ))}
+      {(section === "orders" || section === "support") && <Panel
+        title={section === "support" ? "Order support" : "Your orders"} id="orders"
         subtitle="Status and payment confirmations from the API"
       >
         <ErrorText error={pay.error} />
@@ -557,7 +609,8 @@ export function Customer() {
           onSelect={setSelected}
           action={(order) => (
             <>
-              {config.data?.mock_payments &&
+              {section === "orders" && order.payment_status === "SUCCEEDED" && <Link className="button-link secondary-link" to={"/customer/receipt/" + order.id}>Receipt</Link>}
+              {section === "orders" && config.data?.mock_payments &&
                 order.status === "PLACED" &&
                 order.payment_status !== "SUCCEEDED" && (
                   <button
@@ -567,7 +620,7 @@ export function Customer() {
                     Mock pay
                   </button>
                 )}
-              {order.status === "PLACED" && (
+              {section === "orders" && order.status === "PLACED" && (
                 <StatusAction order={order} status="CANCELLED" label="Cancel" />
               )}
               {order.status === "PICKED_UP" && order.delivery_request && selected?.id !== order.id && (
@@ -576,14 +629,15 @@ export function Customer() {
             </>
           )}
         />
-      </Panel>
-      {selected && (
+      </Panel>}
+      {(section === "orders" || section === "support") && selected && (
         <TrackingPanel
           key={selected.id}
           order={selected}
           onClose={() => setSelected(null)}
         />
       )}
+      {section === "receipt" && <ReceiptPrinter id={receiptId}/>}
     </>
   );
 }

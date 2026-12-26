@@ -148,7 +148,7 @@ function OfferCard({ offer }: { offer: Offer }) {
     </article>
   );
 }
-export function Rider() {
+export function Rider({ section }: { section: string }) {
   const { api, account } = useAuth();
   const id = account!.id;
   const gps = useLocationSharing(id);
@@ -181,7 +181,7 @@ export function Rider() {
         </button>
       </section>
       <ErrorText error={gps.error} />
-      <div className="metrics">
+      {section === "shift" && <div className="metrics">
         <Metric
           label="Backend availability"
           value={
@@ -196,9 +196,8 @@ export function Rider() {
           label="Last confirmed ping"
           value={gps.last ? gps.last.toLocaleTimeString() : "—"}
         />
-      </div>
-      <div className="split">
-        <Panel
+      </div>}
+      {section === "offers" && <Panel
           title="Incoming offers" id="offers"
           subtitle="Accept before the server-side 30-second timeout"
         >
@@ -212,8 +211,8 @@ export function Rider() {
           ) : (
             <Empty>No live offers. Stay online to receive orders.</Empty>
           )}
-        </Panel>
-        <Panel
+        </Panel>}
+        {section === "route" && <Panel
           title="Planned route" id="route"
           subtitle="Geographic route estimate from dispatch, not road navigation"
         >
@@ -238,9 +237,8 @@ export function Rider() {
           ) : (
             <Empty>No active planned stops.</Empty>
           )}
-        </Panel>
-      </div>
-      <Panel
+        </Panel>}
+      {section === "orders" && <Panel
         title="Assigned deliveries" id="orders"
         subtitle="Request confirmation at the doorstep; the customer confirms receipt."
       >
@@ -260,7 +258,7 @@ export function Rider() {
             </>
           )}
         />
-      </Panel>
+      </Panel>}
       <p className="muted small">
         Keep this page open while available. Background mobile browsers may
         suspend GPS and requests. Stopping sharing or closing the page lets the

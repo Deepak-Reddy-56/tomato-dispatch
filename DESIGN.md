@@ -37,10 +37,10 @@ No runtime generative image API is used.
 Do not fabricate order counts, estimated delivery promises, star ratings,
 restaurant food images or partner verification. Display missing data honestly.
 
-## Planned application redesign (deferred)
+## Task navigation and photo-led menus
 
-- Replace long single-page role dashboards with task-focused routes: restaurant orders, menu, promotions, analytics and settings; customer discovery, cart, orders and support; rider offers and deliveries; admin operations and account review.
-- Redesign desktop navigation and compact mobile navigation with active destinations, clear hierarchy and appropriate back navigation.
-- Improve native dropdown presentation with accessible, keyboard-operable selectors (searchable item selection where useful), consistent form controls and empty/error states.
-- Add smooth in-page scrolling for relevant anchors and transitions while honoring reduced-motion preferences; preserve scroll/focus when changing routes.
-- Validate responsive layouts, touch targets and keyboard navigation across all roles. Keep these visual changes separate from the currency/availability follow-up.
+- Compact icon dock with expanding hover/focus labels and clear active destination; mobile bottom navigation shows all labels.
+- Separate role pages use familiar task controls, not long scrolling dashboards. Preserve rider GPS and customer cart while navigating.
+- Discover shows the existing illustrative food artwork and authentic uploaded dish images when a kitchen has them. Menu features a manually controlled circular photo carousel with real prices; unavailable/missing photos are handled honestly.
+- Restaurant photo editing uses native file selection, secure server conversion, and inline feedback. Sales chart data and exact values are rendered from the existing analytics API.
+- Receipt uses CSS paper reveal, reduced-motion support and print-only actual paid order details.
