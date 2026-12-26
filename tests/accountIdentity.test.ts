@@ -364,18 +364,18 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
     `/api/riders/${selfRider.id}/location`,
     { latitude, longitude: 77.61, accuracy_m, fix_age_ms }, riderToken,
   );
-  const code = (r: {json: () => {error: {code: string}}}) => r.json().error.code;
-  assert.equal(code(await send(`/api/orders/${orderId}/status`, {status:"DELIVERED"}, riderToken)), "CUSTOMER_CONFIRMATION_REQUIRED");
-  assert.equal(code(await send(`/api/orders/${orderId}/status`, {status:"DELIVERED"}, adminToken)), "CUSTOMER_CONFIRMATION_REQUIRED");
+  const errorCode = (r: {json: () => {error: {code: string}}}) => r.json().error.code;
+  assert.equal(errorCode(await send(`/api/orders/${orderId}/status`, {status:"DELIVERED"}, riderToken)), "CUSTOMER_CONFIRMATION_REQUIRED");
+  assert.equal(errorCode(await send(`/api/orders/${orderId}/status`, {status:"DELIVERED"}, adminToken)), "CUSTOMER_CONFIRMATION_REQUIRED");
   assert.equal((await send(requestPath, {}, customer.access_token)).statusCode, 403);
   assert.equal((await send(confirmPath, {request_id: randomUUID()}, riderToken)).statusCode, 403);
-  assert.equal(code(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_UNAVAILABLE");
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_UNAVAILABLE");
   assert.equal((await ping(12.91, 150)).statusCode, 204);
-  assert.equal(code(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_INACCURATE");
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_INACCURATE");
   assert.equal((await ping(12.915, 5)).statusCode, 204);
-  assert.equal(code(await send(requestPath, {}, riderToken)), "DELIVERY_TOO_FAR");
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_TOO_FAR");
   assert.equal((await ping(12.91, 5, 25000)).statusCode, 204);
-  assert.equal(code(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_UNAVAILABLE");
+  assert.equal(errorCode(await send(requestPath, {}, riderToken)), "DELIVERY_GPS_UNAVAILABLE");
   assert.equal((await ping(12.91, 5)).statusCode, 204);
   const requests = await Promise.all([send(requestPath, {}, riderToken),send(requestPath, {}, riderToken)]);
   assert.ok(requests.every(r => r.statusCode === 200), requests.map(r=>r.body).join("\n"));
@@ -385,15 +385,15 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
   assert.equal((await get(`/api/orders/${orderId}/tracking`,other.access_token)).statusCode,403);
   assert.equal((await send(confirmPath,{request_id:oldRequest},other.access_token)).statusCode,403);
   await pool.query("UPDATE delivery_handoffs SET requested_at=now()-interval '4 minutes', expires_at=now()-interval '1 minute' WHERE order_id=$1",[orderId]);
-  assert.equal(code(await send(confirmPath,{request_id:oldRequest},customer.access_token)),"HANDOFF_EXPIRED");
+  assert.equal(errorCode(await send(confirmPath,{request_id:oldRequest},customer.access_token)),"HANDOFF_EXPIRED");
   assert.equal((await ping(12.91,5)).statusCode,204);
-  const renewed = await send(requestPath,{},riderToken);
-  assert.equal(renewed.statusCode,200,renewed.body);
-  const requestId = renewed.json().request_id;
+  const renewedHandoff = await send(requestPath,{},riderToken);
+  assert.equal(renewedHandoff.statusCode,200,renewedHandoff.body);
+  const requestId = renewedHandoff.json().request_id;
   assert.notEqual(requestId,oldRequest);
-  assert.equal(code(await send(confirmPath,{request_id:oldRequest},customer.access_token)),"HANDOFF_EXPIRED");
+  assert.equal(errorCode(await send(confirmPath,{request_id:oldRequest},customer.access_token)),"HANDOFF_EXPIRED");
   assert.equal((await ping(12.915,5)).statusCode,204);
-  assert.equal(code(await send(confirmPath,{request_id:requestId},customer.access_token)),"DELIVERY_TOO_FAR");
+  assert.equal(errorCode(await send(confirmPath,{request_id:requestId},customer.access_token)),"DELIVERY_TOO_FAR");
   assert.equal((await get(`/api/orders/${orderId}`,customer.access_token)).json().status,"PICKED_UP");
   assert.equal((await ping(12.91,5)).statusCode,204);
   const confirmed = await Promise.all([send(confirmPath,{request_id:requestId},customer.access_token),
