@@ -178,7 +178,39 @@ The stream emits `event: tracking` with a JSON snapshot containing order status,
 {"order_id":"ORDER_UUID","question":"Why is my order late?"}
 ```
 
-The support service authorizes order ownership before choosing a read-only tool (`get_order_status` or `get_delay_reason`). Set `SUPPORT_API_KEY` for model function calling and optionally `SUPPORT_MODEL` (default `gpt-5-mini`). `SUPPORT_API_BASE_URL` is an HTTPS OpenAI-compatible API base (default `https://api.openai.com/v1`); the configured provider must support chat completions with tools and bearer authorization. Never commit keys. An actual provider must be configured and validated separately. The model selects intent only; the server does not send order records, tokens or coordinates, but the customer’s question is transmitted to the configured provider. Do not submit personal or sensitive information in the question. The server executes the authorized tool and deterministically formats the answer from the result, preventing invented status/ETA. Without credentials or on provider failure, a local intent selector invokes the same tools; `mode` indicates model/local. Delay classification reports observed stages and operational thresholds, not speculative causes or promised delivery times.
+The support service authorizes order ownership before choosing a read-only tool (`get_order_status` or `get_delay_reason`). The server executes the tool and formats the answer from real tracking state, ETA and delay classification. Delay reasons reflect observed stages and operational thresholds, not speculative causes or promised delivery times. The existing evaluator endpoint and tool names are unchanged.
+
+### Customer and restaurant assistants
+
+The signed-in application has two separate read-only assistants. Customers open **Support → Ask Tomato**, restaurant partners open **Sales analytics → Kitchen insights assistant**. Both require a revocable application session; evaluator actor JWTs do not grant these additional capabilities.
+
+| Endpoint | Allowed tools |
+| --- | --- |
+| POST /api/portal/customer/assistant | `get_active_deals`, `find_meals`, `get_order_status`, `get_delay_reason` |
+| POST /api/portal/restaurant/assistant | `get_sales_overview`, `get_top_items`, `get_sales_trend`, `get_peak_hours`, `get_discount_suggestions` |
+
+Customer request: `{"question":"Find biryani under ₹200","budget_cents":20000,"dish":"biryani"}`. The optional `order_id` selects an owned order; if omitted, order questions resolve only an unambiguous active order. Restaurant request: `{"question":"Graph my last 30 days","days":30}` or `{"question":"Suggest a 10% discount","discount_percent":10}`. The optional period is 7 or 30 calendar days (India time); discount scenarios accept 1–50%. Currency fields retain integer paise for compatibility. Extra request fields are rejected.
+
+- Customer results contain current, available catalog items from approved pickup-ready restaurants; price limits apply per item, excluding any future fees. Exact price and availability are revalidated at checkout. No ingredient/allergen records exist, so dietary suitability is not inferred.
+- Restaurant results use its own paid, delivered application sales (gross, not profit), ranked by quantity or revenue; charts are actual SQL aggregates. Ordering-hour charts use placements. Discount previews use available, non-promoted items and observed low sales volume; fewer than five completed orders are explicitly limited-history scenarios. The assistant never publishes promotions.
+- Model mode selects one allowlisted, argument-free tool only. The server sends just a bounded dictionary of task words and the tool schema, not the full question, retrieved records, coordinates, IDs, prices or user-supplied tool arguments. A dictionary is not a general-purpose PII detector: avoid entering confidential text. All query parameters are validated and data access uses the authenticated subject. Provider prose and unknown/nonempty/multiple calls are discarded. No model can issue SQL or perform mutations.
+- No model key, provider failure, timeout or exhausted budget: deterministic local tool routing invokes the same authoritative SQL and support tools; `mode` truthfully reports `local` or `model`. No conversation history is sent or stored by this feature. Free-form coverage is deliberately bounded; unsupported requests receive clarification.
+
+#### Activate the optional open-weight model
+
+The configured provider must support HTTPS OpenAI-compatible chat completions, bearer authorization and function calling. The suggested lightweight hosted option is Groq's `openai/gpt-oss-20b` (Apache-2.0 open-weight model). No model runs on the 4 GB Azure VM. Provider availability and quotas depend on the account; check them before enabling. Obtain a key privately at [Groq Console](https://console.groq.com/keys). In the VM's **private** `.env.azure` (or local untracked `.env`), set:
+
+```dotenv
+SUPPORT_API_BASE_URL=https://api.groq.com/openai/v1
+SUPPORT_MODEL=openai/gpt-oss-20b
+# SUPPORT_API_KEY=<enter your private key locally; never commit or share>
+SUPPORT_MODEL_RPM=8
+SUPPORT_MODEL_RPD=80
+```
+
+Set the actual key in the private file, permissions 600 on the VM. Recreate only the API container after merging and deploying this build. Use `config --quiet`, never print the expanded configuration. Test a real assistant question and verify the `Model-assisted` indicator; local mode is the safe fallback and is not proof of successful inference. Defaults without overrides remain the existing OpenAI-compatible configuration, `gpt-5-mini`; the key is optional. Redis atomically caps the shared provider request budget (8/minute, 80/UTC day by default), with two provider calls in flight per API process and a 4.5-second inference deadline. Portal questions are limited to 12/minute/actor. These are application limits, not a guarantee of a free provider plan or a spending cap. Keep any provider billing disabled for the evaluation.
+
+See [assistant boundaries](docs/application.md#grounded-application-assistants) and [architecture](ARCHITECTURE.md) for details.
 
 ## Simulator and CI
 
@@ -248,7 +280,8 @@ The isolated local HTTPS stack must already be running. Never point this test at
 | `src/config/`, `src/plugins/` | Environment, database/Redis, authentication, errors and limits |
 | `src/modules/orders/`, `payments/`, `restaurants/` | Order lifecycle, payment verification, menu and pickup locations |
 | `src/modules/dispatch/`, `riders/` | Durable worker, offers, capacity, batching, surge and GEO ingestion |
-| `src/modules/support/` | Tool selection, authorized support, delay classification |
+| `src/modules/support/` | Authorized order support and delay classification |
+| `src/modules/assistant/` | Role-bound tool registry, privacy-reduced intent gateway, catalog and discount read models |
 | `src/modules/eval/`, `demo/`, `public/` | Evaluation actor seeding and static assets |
 | `src/modules/accounts/`, `portal/`, `frontend/` | Application identity, scoped read/action APIs and React role workspaces |
 | `database/migrations/` | Ordered schema and database constraints |
@@ -279,6 +312,6 @@ Capacity-aware route batching, surge-aware dispatch and Redis-backed endpoint ra
 
 - Development assistance: architecture, code review, testing, documentation and interface design. Changes are reviewed and tested; generated code is not treated as inherently correct.
 - Original illustrative food photograph generated for the portal, optimized to WebP; no restaurant or menu item is misrepresented. See [DESIGN.md](DESIGN.md).
-- Runtime: grounded order-support tools have a deterministic local mode and an optional model configuration. No external AI key is committed. Rule-based restaurant analytics and expiring promotions are implemented; restaurant AI assistance and customer meal recommendations are not yet implemented. PR 14 used AI-assisted implementation and test drafting, with server-side authorization and pricing as the source of truth.
+- Runtime: grounded order-support tools have a deterministic local mode and an optional model configuration. No external AI key is committed. Rule-based restaurant analytics, expiring promotions, customer meal/deal recommendations and restaurant insights/discount scenarios are implemented. The optional hosted model is used only for bounded tool selection; provider credentials and live-model verification remain operator-managed. PR 14 and the assistant implementation used AI-assisted development and test drafting, with server authorization, SQL aggregates and pricing as the source of truth.
 
 UI redesign AI usage: Impeccable guidance informed navigation, motion, responsive layouts and states. Higgsfield was consulted and an image quote approved, but generation was blocked by zero available credits; the existing original illustrative brand photo is reused. No runtime generative image API or generated restaurant photos. The receipt animation was adapted from the user-provided printer example using CSS.

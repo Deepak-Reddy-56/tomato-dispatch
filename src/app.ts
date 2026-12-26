@@ -1,3 +1,4 @@
+import { registerAssistantRoutes } from "./modules/assistant/assistantRoutes.js";
 import { registerMenuPhotoRoutes } from "./modules/restaurants/menuPhotoRoutes.js";
 
 import { env } from "./config/env.js";
@@ -90,6 +91,7 @@ export async function buildApp(options: { logger?: boolean } = {}) {
     await registerEvalRoutes(app);
     await registerDemoRoutes(app);
     await registerSupportRoutes(app);
+    await registerAssistantRoutes(app);
 
     // Health check
     app.get("/health", {

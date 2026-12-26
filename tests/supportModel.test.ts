@@ -20,7 +20,7 @@ it("selects an allowlisted function call from the model without sending order da
     }] } }] }), { status: 200 });
   });
   try {
-    assert.deepEqual(await selectSupportTool("Why is it late?"), { name: "get_delay_reason", mode: "model" });
+    assert.deepEqual(await selectSupportTool("Why is it late?", async () => true), { name: "get_delay_reason", mode: "model" });
     assert.equal(fetchMock.mock.callCount(), 1);
   } finally {
     fetchMock.mock.restore();
@@ -32,7 +32,7 @@ it("falls back to the local tool when the provider returns invented arguments", 
     choices: [{ message: { tool_calls: [{ function: { name: "get_order_status", arguments: '{"order_id":"other"}' } }] } }],
   }), { status: 200 }));
   try {
-    assert.deepEqual(await selectSupportTool("Why is it late?"), { name: "get_delay_reason", mode: "local" });
+    assert.deepEqual(await selectSupportTool("Why is it late?", async () => true), { name: "get_delay_reason", mode: "local" });
   } finally {
     fetchMock.mock.restore();
   }

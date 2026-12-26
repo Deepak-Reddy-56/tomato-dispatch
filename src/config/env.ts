@@ -25,6 +25,8 @@ const envSchema = z.object({
   SUPPORT_API_KEY: z.preprocess(v => v === "" ? undefined : v, z.string().min(1).optional()),
   SUPPORT_API_BASE_URL: z.string().url().refine(v => v.startsWith("https://")).default("https://api.openai.com/v1"),
   SUPPORT_MODEL: z.string().min(1).default("gpt-5-mini"),
+  SUPPORT_MODEL_RPM: z.coerce.number().int().min(1).max(60).default(8),
+  SUPPORT_MODEL_RPD: z.coerce.number().int().min(1).max(3000).default(80),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(1).default(0),
   APP_PUBLIC_ORIGIN: z.string().url().refine(value => URL.canParse(value) && new URL(value).origin === value).optional(),
   ENABLE_CUSTOMER_SIGNUP: z.string().transform(v => v === "true" || v === "1").default(false),

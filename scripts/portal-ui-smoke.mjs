@@ -203,6 +203,14 @@ try {
     .getByRole("button", { name: "Create customer account" })
     .click();
   await customer.waitForURL("**/app/customer");
+  await customer.getByRole("link",{name:"Support",exact:true}).click();
+  await customer.getByLabel("Your question").fill("What are today's best deals?");
+  await customer.getByText("Optional meal filters",{exact:true}).click();
+  await customer.getByLabel("Dish name").fill("Demo bowl " + suffix.slice(0,5));
+  await customer.getByRole("button",{name:"Ask Tomato",exact:true}).click();
+  await customer.locator(".assistant-item").filter({hasText:"Demo bowl "+suffix.slice(0,5)}).waitFor();
+  assert.ok((await customer.locator(".assistant-reply").innerText()).includes("₹4.00"));
+  await noOverflow(customer,390);
   await customer.getByRole("link",{name:"Deals",exact:true}).click();
   await customer.locator(".deal-card").filter({ hasText: "Demo bowl " + suffix.slice(0, 5) })
     .getByText("20% off", { exact: true }).waitFor({ timeout: 20000 });
@@ -282,6 +290,10 @@ try {
   await restaurant.getByRole("link",{name:"Sales analytics",exact:true}).click();
   await restaurant.locator("#analytics .metric").filter({ hasText: "Completed sales" })
     .getByText("₹4.00", { exact: true }).waitFor({ timeout: 35000 });
+  await restaurant.getByLabel("Your question").fill("Show my sales this week");
+  await restaurant.getByRole("button",{name:"Ask Tomato",exact:true}).click();
+  await restaurant.locator(".assistant-reply").getByText(/gross sales/).waitFor();
+  assert.ok((await restaurant.locator(".assistant-reply").innerText()).includes("₹4.00"));
   await noOverflow(customer, 390);
   await rider.getByRole("button", { name: "Stop sharing" }).click();
   await customer.getByRole("link",{name:"Receipt",exact:true}).click();

@@ -21,7 +21,7 @@ export type RestaurantAnalytics = {
 // paid orders contribute sales. No customer identities, coordinates, or raw
 // orders are returned. All queries take the server-authorized restaurant ID.
 export async function getRestaurantAnalytics(
-  restaurantId: string, days: AnalyticsPeriod,
+  restaurantId: string, days: AnalyticsPeriod, rankBy: "quantity" | "revenue" = "quantity",
 ): Promise<RestaurantAnalytics> {
   const { rows: [row] } = await pool.query<{ analytics: RestaurantAnalytics }>(
     `WITH bounds AS (
@@ -44,7 +44,7 @@ export async function getRestaurantAnalytics(
         FROM fulfilled f JOIN order_items i ON i.order_id=f.id
         GROUP BY i.menu_item_id,i.item_name
       ), ranked AS (
-        SELECT * FROM item_totals ORDER BY quantity DESC,revenue_cents DESC,menu_item_id,name LIMIT 10
+        SELECT * FROM item_totals ORDER BY CASE WHEN $3::text='revenue' THEN revenue_cents ELSE quantity END DESC,quantity DESC,revenue_cents DESC,menu_item_id,name LIMIT 10
       ), order_totals AS (
         SELECT count(*) AS placed_orders,count(*) FILTER (WHERE status='CANCELLED') AS cancelled_orders
         FROM cohort
@@ -75,9 +75,9 @@ export async function getRestaurantAnalytics(
           'discount_cents',COALESCE((SELECT sum(discount_cents)::bigint FROM item_totals),0)),
         'daily',(SELECT json_agg(d ORDER BY d.date) FROM daily d),
         'hourly',(SELECT json_agg(h ORDER BY h.hour) FROM hourly h),
-        'top_items',COALESCE((SELECT json_agg(r ORDER BY r.quantity DESC,r.revenue_cents DESC,r.menu_item_id,r.name) FROM ranked r),'[]'::json)
+        'top_items',COALESCE((SELECT json_agg(r ORDER BY CASE WHEN $3::text='revenue' THEN r.revenue_cents ELSE r.quantity END DESC,r.quantity DESC,r.revenue_cents DESC,r.menu_item_id,r.name) FROM ranked r),'[]'::json)
       ) AS analytics FROM bounds b CROSS JOIN order_totals ot CROSS JOIN sales s`,
-    [restaurantId, days],
+    [restaurantId, days, rankBy],
   );
   return row.analytics;
 }
