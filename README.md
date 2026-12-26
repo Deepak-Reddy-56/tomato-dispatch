@@ -213,6 +213,8 @@ Build `docker build -t tomato-dispatch .`. Use a long-running container host wit
 
 ## Application workspace
 
+Restaurant commerce: approved restaurants can view their own 7/30-day sales, best-selling items and ordering hours, and publish or remove expiring item discounts. Customers discover active deals and receive the current server-calculated price at checkout. Paid, delivered application orders alone contribute sales; evaluator fixtures are excluded. See [sales analytics and promotions](docs/application.md#sales-analytics-and-promotions).
+
 Customer handoff: app orders remain `PICKED_UP` until the assigned rider requests delivery confirmation within the 250 m GPS perimeter and the owning customer confirms receipt. The backend rechecks fresh proximity and commits completion atomically; the credential-free evaluator contract is preserved. See [customer-confirmed delivery](docs/application.md#customer-confirmed-delivery).
 
 Visit `/app/` for the role-based React application. Provision the first admin privately from the [account setup and application guide](docs/application.md); registration is opt-in for customers, riders and restaurants. Restaurants must be approved by an admin before accessing their workspace; riders and customers use password login. For disposable test logins, follow the documented account creation steps; no default or shared credentials are committed. The evaluator continues to use `/` and the documented hooks without a login. The app is a disposable evaluation-quality foundation, not a real checkout or production identity system.
@@ -225,7 +227,7 @@ Open the evaluation root URL and choose **Run demo** for an automated end-to-end
 
 The responsive console displays order lifecycle states, accepted active capacity, pending offer expiry timestamps, backend-planned stops, rider coordinates, ETA, the current dispatch-pressure sample and the actual grounded support response. The map is an explicitly geographic schematic, not a road map; rider movement and payments are simulated. The dispatch metric is the mean client READY-to-accept measurement for session orders (including any manual delay). Browser-observed HTTP P95 uses the most recent 200 measured JSON API calls in the session, excluding readiness/policy polling; it is not backend P95 or fleet telemetry. Historical benchmark evidence is separate.
 
-Tokens stay in browser memory. No real customer details, analytics, tracking cookies, external map tiles or real payments are used; synthetic fixtures remain in the isolated database. The dashboard and its static assets are absent when evaluation hooks are disabled. See the [readiness checklist](docs/readiness.md) for design, accessibility, privacy and operational scope.
+Tokens stay in browser memory. No real customer details, third-party analytics, tracking cookies, external map tiles or real payments are used; synthetic fixtures remain in the isolated database. The dashboard and its static assets are absent when evaluation hooks are disabled. See the [readiness checklist](docs/readiness.md) for design, accessibility, privacy and operational scope.
 
 The Playwright browser smoke runs in CI against a **disposable localhost** Compose stack and verifies desktop/mobile layouts, order lifecycle actions, support and completion. For local Docker testing only, install the development browser once and explicitly opt in:
 
@@ -275,4 +277,4 @@ Capacity-aware route batching, surge-aware dispatch and Redis-backed endpoint ra
 
 - Development assistance: architecture, code review, testing, documentation and interface design. Changes are reviewed and tested; generated code is not treated as inherently correct.
 - Original illustrative food photograph generated for the portal, optimized to WebP; no restaurant or menu item is misrepresented. See [DESIGN.md](DESIGN.md).
-- Runtime: grounded order-support tools have a deterministic local mode and an optional model configuration. No external AI key is committed. Restaurant analytics and customer meal recommendations are not yet implemented.
+- Runtime: grounded order-support tools have a deterministic local mode and an optional model configuration. No external AI key is committed. Rule-based restaurant analytics and expiring promotions are implemented; restaurant AI assistance and customer meal recommendations are not yet implemented. PR 14 used AI-assisted implementation and test drafting, with server-side authorization and pricing as the source of truth.

@@ -141,8 +141,8 @@ until the existing signed webhook receives an authorized event.
 
 | Role | Implemented |
 | --- | --- |
-| Customer | Discover approved kitchens, menu/cart with server pricing, idempotent placement, evaluation-only mock checkout, own order history, SSE tracking/ETA, explicit receipt confirmation and grounded support |
-| Restaurant | Self-register, await admin approval, own order list, legal accept/ready/cancel actions, add active menu items, pickup location |
+| Customer | Discover approved kitchens and current deals, menu/cart with server pricing, idempotent placement, evaluation-only mock checkout, own order history, SSE tracking/ETA, explicit receipt confirmation and grounded support |
+| Restaurant | Self-register, await admin approval, own order list, legal accept/ready/cancel actions, add active menu items, expiring discounts, own sales analytics, pickup location |
 | Rider | Self-register, explicit foreground GPS sharing at 5 s intervals, actual offers with expiry, accept/decline, backend route stops, assigned pickup and proximity-checked delivery requests |
 | Admin | Actual application account/order aggregates, pending restaurant approval with audit fields, recent application orders |
 
@@ -154,6 +154,15 @@ Mobile GPS requires HTTPS, browser permission and foreground activity; backgroun
 browser suspension is why the existing offline TTL remains necessary.
 The checkout uses the API's integer cents convention and labels amounts as
 units because the contract does not specify a currency.
+
+## Sales analytics and promotions
+
+1. Sign in as an approved restaurant, save a pickup point and add a menu item.
+2. In **Menu promotions**, choose the item, set an integer discount (1–50%) and duration (1–168 hours). A discount must save at least one cent. Publish or replace an existing discount, or end it immediately.
+3. Customers see deals only at approved restaurants with a pickup point. Discounts expire automatically on server time, without a scheduled cleanup job. Cart totals are estimates; the server computes the order total from locked menu rows, and shows the actual total before mock payment. Retrying an identical order with the same idempotency key retains its initial total even after expiration.
+4. **Sales analytics** offers 7/30 calendar days including the current partial day in India time: placed/cancelled orders, paid-and-delivered sales, average completed order value, realized discounts, daily sales, ordering hours and top ten items by quantity. Orders are grouped by placement date, not payment or delivery time, so historical days can update when delivery completes. No evaluator fixtures or other restaurant data are included. Empty periods are genuinely zero; averages without completed orders are unavailable.
+
+Money is in integer cents (UI shows units). Percentage savings are rounded down to a whole cent. No promotion stacking, margin predictions, inventory forecasting or automatic discount publishing is supported. Historical lines predating this migration retain their original sold price and have no known discount history. Restaurant AI and customer recommendations are future work. The commerce API is role-scoped, requires a revocable application session, uses parameterized SQL and rate limits analytics (20/min), promotion edits (30/min) and deals (60/min) by actor.
 
 ## API additions
 
@@ -179,6 +188,11 @@ Cookie-mutation endpoints require the same Origin.
 | GET /api/portal/orders | Application role; `limit`, `after` UUID scoped to visible list |
 | GET /api/portal/admin/summary | Application admin |
 | POST /api/portal/menu | Application restaurant: name, price_cents |
+| GET /api/portal/restaurant/analytics | Application restaurant only; own aggregates, optional days=7 or 30 |
+| PUT /api/portal/menu/:id/promotion | Application restaurant, own active item; discount_percent=1–50, duration_hours=1–168 |
+| DELETE /api/portal/menu/:id/promotion | Application restaurant, own active item; remove the discount |
+| GET /api/portal/deals | Application customer; optional limit=1–50 (default 12) |
+| GET /api/restaurants/:id/menu | Existing endpoint; application sessions receive effective price, base price and promotion metadata; evaluator menu shape unchanged |
 | POST /api/orders/:id/delivery-request | Assigned application rider: proximity-checked active handoff request, returns request_id and expires_at |
 | POST /api/orders/:id/delivery-confirmation | Owning application customer: request_id, confirms receipt if the request and proximity remain valid |
 | POST /api/portal/orders/:id/mock-payment | Evaluation profile + owning application customer only; invokes existing signed webhook server-side |

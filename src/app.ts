@@ -14,6 +14,7 @@ import { pool } from "./config/database.js";
 import { redisClient, connectRedis } from "./config/redis.js";
 import { registerRiderRoutes } from "./modules/riders/riderRoutes.js";
 import { registerRiderOfferRoutes } from "./modules/riders/riderOfferRoutes.js";
+import { registerRestaurantCommerceRoutes } from "./modules/restaurants/restaurantCommerceRoutes.js";
 import { registerRestaurantRoutes } from "./modules/restaurants/restaurantRoutes.js";
 import { registerSupportRoutes } from "./modules/support/supportRoutes.js";
 import { registerDemoRoutes } from "./modules/demo/demoRoutes.js";
@@ -83,6 +84,7 @@ export async function buildApp(options: { logger?: boolean } = {}) {
     await registerRiderRoutes(app);
     await registerRiderOfferRoutes(app);
     await registerRestaurantRoutes(app);
+    await registerRestaurantCommerceRoutes(app);
     await registerEvalRoutes(app);
     await registerDemoRoutes(app);
     await registerSupportRoutes(app);

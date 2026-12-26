@@ -70,6 +70,13 @@ erDiagram
   Handoff-specific location evidence is independently TTL-bound to 20 seconds;
   its accuracy and age are not exposed in public read models.
 
+## Restaurant commerce
+
+- Migration 020 adds constrained `menu_items.discount_percent` and `discount_ends_at` with an active-promotion partial index. Item base prices remain intact; new `order_items.base_unit_price_cents` snapshots are stored alongside the actual sold unit price. Old order lines have no discount history and are treated as undiscounted.
+- A pure integer-cent pricing function projects effective menu prices and calculates checkout. Price reads acquire ordered shared locks on matching menu rows; promotion edits acquire a row lock. The checkout calculates from locked rows, and idempotent retries return the stored order rather than repricing it.
+- Restaurant analytics uses an authenticated restaurant ID and a single SQL statement with a bounded 7/30-day placement cohort, reusing the restaurant/date and order-line indexes. It returns aggregates only, not identities, raw orders or addresses. Today is partial; dates and hours use Asia/Kolkata. Evaluator orders are excluded. Sales are gross paid-and-delivered order amounts, not profits.
+- Customer deals expose only currently active promotions at approved application kitchens with a pickup point. No AI is needed for price calculation, disclosure or access control.
+
 ## Important trade-offs
 
 | Decision | Benefit | Limitation |
@@ -83,7 +90,9 @@ erDiagram
 | Password + admin passkey | Phishing-resistant privileged login | Partner/customer login is password-only by requested workflow; production MFA and email verification are deferred |
 | Manual restaurant approval | No unauthorized restaurant session or directory listing | Business licence and rider DL/DigiLocker verification not implemented |
 | Same-origin React app | No frontend secrets, no separate CORS deployment | Rebuild and restart API to serve new immutable assets |
-| Mock checkout and local grounded support | No payment or AI provider dependency in baseline evaluation | Commercial payment provider, broader restaurant/customer AI analytics and external model deployment remain future work until implemented and tested |
+| Server-owned expiring item promotions | Consistent checkout and durable sale snapshots | No stacking, margin/stock forecasts or coupons; user sees final price before mock payment |
+| Bounded, on-demand SQL analytics | Fresh, tenant-scoped aggregate data without extra infrastructure | Not a warehouse; indexes and query budgets need monitoring as per-kitchen volume grows |
+| Mock checkout and local grounded support | No payment or AI provider dependency in baseline evaluation | Commercial payment provider, restaurant/customer AI assistance and external model deployment remain future work until implemented and tested |
 
 The 50,000-order/day assumption is an arrival-rate target, not a claim of
 real-world fleet throughput. Benchmark results and synthetic lifecycle

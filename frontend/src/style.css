@@ -234,3 +234,21 @@ progress::-moz-progress-bar { background: var(--green); border-radius: 6px; }
 
 .handoff-confirmation { display: grid; gap: .65rem; min-width: 0; padding: 1rem; border: 1px solid #c6d9c4; background: #edf4eb; border-radius: 12px; }
 .handoff-confirmation small { color: #3b5341; }
+
+.analytics-period { color: var(--muted); font-size: .83rem; }
+.analytics-section { border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: grid; gap: 12px; min-width: 0; align-content: start; }
+.analytics-section h3 { font-size: 1rem; }
+.analytics-bars { display: grid; gap: 12px; max-height: 295px; overflow: auto; padding-right: 4px; }
+.analytics-bar { display: grid; gap: 5px; }
+.analytics-bar .distribution-label { flex-wrap: wrap; gap: 4px; }
+.analytics-bar meter { display: block; width: 100%; height: 14px; accent-color: var(--green); appearance: none; }
+.analytics-bar meter::-webkit-meter-bar { background: #e6e0d5; border: 0; border-radius: 6px; }
+.analytics-bar meter::-webkit-meter-optimum-value { background: var(--green); border-radius: 6px; }
+.analytics-bar meter::-moz-meter-bar { background: var(--green); border-radius: 6px; }
+.sales-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.sales-items li { display: flex; align-items: start; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; overflow-wrap: anywhere; }
+.sales-items li small,.deal-card small { display: block; color: var(--muted); margin-top: 4px; }
+.menu-price { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: .9rem; }
+.menu-price del { color: var(--muted); }
+.deal-card { display: grid; align-content: start; gap: 12px; border: 1px solid var(--border); background: #f5f3ed; border-radius: 10px; padding: 14px; min-width: 0; overflow-wrap: anywhere; }
+.promotion-row { flex-wrap: wrap; }

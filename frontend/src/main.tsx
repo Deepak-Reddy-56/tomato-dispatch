@@ -30,14 +30,14 @@ const configs = {
     title: "Kitchen console",
     subtitle: "Prepare orders, update your menu and coordinate pickups.",
     nav: "Kitchen",
-    sections: [["Kitchen orders", "orders"], ["Menu", "menu"], ["Pickup location", "pickup"]],
+    sections: [["Kitchen orders", "orders"], ["Sales analytics", "analytics"], ["Menu", "menu"], ["Promotions", "promotions"], ["Pickup location", "pickup"]],
     component: Restaurant,
   },
   customer: {
     title: "Your delivery workspace",
     subtitle: "Discover local kitchens and follow your orders.",
     nav: "Discover",
-    sections: [["Explore", "explore"], ["Your orders", "orders"]],
+    sections: [["Explore", "explore"], ["Deals", "deals"], ["Your orders", "orders"]],
     component: Customer,
   },
   rider: {

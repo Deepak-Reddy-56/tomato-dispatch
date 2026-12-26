@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { pool } from "../../config/database.js";
 import { Errors } from "../../utils/errors.js";
 import { z } from "zod";
+import { menuDto, type MenuRow } from "./restaurantCommerceService.js";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 const locationSchema = z.object({
@@ -27,11 +28,19 @@ export async function registerRestaurantRoutes(
     },
     async request => {
       const { id } = paramsSchema.parse(request.params);
-      const result = await pool.query(
-        `SELECT id, name, price_cents FROM menu_items
-         WHERE restaurant_id = $1 AND active = true ORDER BY id`, [id],
+      const result = await pool.query<MenuRow>(
+        `SELECT id,name,price_cents,discount_percent,discount_ends_at FROM menu_items
+         WHERE restaurant_id=$1 AND active
+           AND (NOT $2::boolean OR EXISTS (
+             SELECT 1 FROM account_credentials c
+             WHERE c.actor_id=$1 AND c.approval_status='approved'
+           ))
+         ORDER BY id`, [id, request.user.role === "customer" && Boolean(request.user.sid)],
       );
-      return { items: result.rows };
+      const now = Date.now();
+      const items = result.rows.map(item => menuDto(item, now));
+      // Keep credential-free evaluator menu shape unchanged.
+      return { items: request.user.sid ? items : items.map(({id,name,price_cents}) => ({id,name,price_cents})) };
     },
   );
   app.put(

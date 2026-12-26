@@ -110,6 +110,7 @@ export async function registerPortalRoutes(app: FastifyInstance) {
       const { limit, after } = page.parse(request.query);
       const { rows } = await pool.query(
         `SELECT c.actor_id AS id,c.display_name AS name,l.latitude,l.longitude,
+         (l.restaurant_id IS NOT NULL) AS pickup_ready,
          EXISTS(SELECT 1 FROM menu_items m WHERE m.restaurant_id=c.actor_id AND m.active) AS has_menu
        FROM account_credentials c JOIN actors a ON a.id=c.actor_id
        LEFT JOIN restaurant_locations l ON l.restaurant_id=c.actor_id

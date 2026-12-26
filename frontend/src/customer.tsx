@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./auth";
-import { json, money, short, titleCase, type Item, type Order, type DeliveryRequest } from "./api";
+import { MenuPrice } from "./menuPrice";
+import { json, money, short, titleCase, type Item, type Order, type DeliveryRequest, type Deal } from "./api";
 import {
   Empty,
   ErrorText,
@@ -15,8 +16,7 @@ import {
 type Restaurant = {
   id: string;
   name: string;
-  latitude: number | null;
-  longitude: number | null;
+  pickup_ready: boolean;
   has_menu: boolean;
 };
 type Tracking = {
@@ -254,6 +254,12 @@ export function Customer() {
     queryFn: () =>
       api<{ items: Item[] }>("/api/restaurants/" + restaurant!.id + "/menu"),
     enabled: !!restaurant,
+    refetchInterval: 15000,
+  });
+  const deals = useQuery({
+    queryKey: ["deals",account!.id],
+    queryFn: () => api<{ deals: Deal[] }>("/api/portal/deals"),
+    refetchInterval: 15000,
   });
   const config = useQuery({
     queryKey: ["portal-config"],
@@ -264,8 +270,9 @@ export function Customer() {
       (sum, item) => sum + (cart[item.id] ?? 0) * item.price_cents,
       0,
     ) ?? 0;
+  const savings = menu.data?.items.reduce((sum,item) => sum + (cart[item.id] ?? 0)*(item.promotion?.savings_cents ?? 0),0) ?? 0;
   const checkout = useAction(async () => {
-    if (!restaurant || restaurant.latitude === null || restaurant.longitude === null) throw new Error("This kitchen has not completed pickup setup.");
+    if (!restaurant || !restaurant.pickup_ready) throw new Error("This kitchen has not completed pickup setup.");
     const body = {
       restaurant_id: restaurant.id,
       items: Object.entries(cart)
@@ -276,14 +283,15 @@ export function Customer() {
     const fingerprint = JSON.stringify(body);
     if (idempotency.current?.fingerprint !== fingerprint)
       idempotency.current = { fingerprint, key: crypto.randomUUID() };
-    const order = await api<{ id: string }>("/api/orders", {
+    const order = await api<{ id: string; total: number }>("/api/orders", {
       ...json(body),
       headers: { "Idempotency-Key": idempotency.current.key },
     });
     idempotency.current = null;
     setCart({});
     setNotice(
-      "Order " + short(order.id) + " placed. Payment confirmation is required.",
+      "Order " + short(order.id) + " placed at " + money(order.total) + ". Payment confirmation is required." +
+      (order.total !== total ? " The price changed; review the final total before paying." : ""),
     );
     await client.invalidateQueries({ queryKey: ["orders"] });
   });
@@ -346,7 +354,7 @@ export function Customer() {
                 </span>
                 <div>
                   <strong>{r.name}</strong>
-                  <small>{r.latitude === null || r.longitude === null ? "Completing pickup setup" : r.has_menu ? "View menu" : "Menu coming soon"}</small>
+                  <small>{!r.pickup_ready ? "Completing pickup setup" : r.has_menu ? "View menu" : "Menu coming soon"}</small>
                 </div>
 
               </button>
@@ -370,10 +378,23 @@ export function Customer() {
           </button>
         </div>
       </Panel>
+      <Panel title="Available deals" id="deals" subtitle="Live discounts at kitchens taking orders">
+        <ErrorText error={deals.error}/>
+        {deals.isPending && <Empty>Finding deals…</Empty>}
+        {deals.data?.deals.length === 0 && <Empty>No active discounts right now.</Empty>}
+        <div className="restaurant-grid">
+          {deals.data?.deals.map(deal => <article className="deal-card" key={deal.id}>
+            <div><strong>{deal.name}</strong><small>{deal.restaurant_name}</small><MenuPrice item={deal}/></div>
+            <button className="secondary" aria-label={"View "+deal.name+" deal"} onClick={() => choose({
+              id:deal.restaurant_id,name:deal.restaurant_name,pickup_ready:true,has_menu:true,
+            })}>View menu</button>
+          </article>)}
+        </div>
+      </Panel>
       {restaurant && (
         <div className="split">
           <Panel title={restaurant.name + " menu"}>
-            {(restaurant.latitude === null || restaurant.longitude === null) && <p className="callout">This kitchen is not taking orders yet. Check back once its pickup location is ready.</p>}
+            {(!restaurant.pickup_ready) && <p className="callout">This kitchen is not taking orders yet. Check back once its pickup location is ready.</p>}
             <ErrorText error={menu.error} />
             {menu.isPending && <Empty>Loading menu…</Empty>}
             {menu.data?.items.length === 0 && (
@@ -383,7 +404,7 @@ export function Customer() {
               <div className="menu-row" key={item.id}>
                 <div>
                   <b>{item.name}</b>
-                  <small>{money(item.price_cents)}</small>
+                  <MenuPrice item={item}/>
                 </div>
                 <div className="quantity">
                   <button
@@ -424,6 +445,7 @@ export function Customer() {
                 <span>Estimated total</span>
                 <strong>{money(total)}</strong>
               </div>
+              {savings > 0 && <p className="success">Estimated savings: {money(savings)}</p>}
               <div className="two">
                 <label>
                   Delivery latitude
@@ -471,7 +493,7 @@ export function Customer() {
               </button>
               <button
                 disabled={
-                  restaurant.latitude === null || restaurant.longitude === null || !Object.values(cart).some((n) => n > 0) || checkout.isPending
+                  !restaurant.pickup_ready || !menu.data || menu.isError || !Object.values(cart).some((n) => n > 0) || checkout.isPending
                 }
               >
                 Place order

@@ -1,3 +1,4 @@
+import { calculateMenuPrice } from "../restaurants/menuPricing.js";
 import { createHash } from "node:crypto";
 import { withTransaction } from "../../config/database.js";
 import { Errors } from "../../utils/errors.js";
@@ -53,6 +54,7 @@ function assertIdempotencyRequestMatches(
 export function priceOrder(
   input: CreateOrderInput,
   menuItems: MenuItemRow[],
+  now = Date.now(),
 ): PricedOrder {
   const menuItemsById = new Map(menuItems.map((item) => [item.id, item]));
   const items = input.items.map((requestedItem) => {
@@ -64,11 +66,13 @@ export function priceOrder(
       );
     }
 
+    const price = calculateMenuPrice(menuItem, now);
     return {
       menuItemId: menuItem.id,
       name: menuItem.name,
       quantity: requestedItem.quantity,
-      unitPriceCents: menuItem.price_cents,
+      unitPriceCents: price.price_cents,
+      baseUnitPriceCents: price.base_price_cents,
     };
   });
 
@@ -105,6 +109,7 @@ export async function createOrder(
       client,
       input.restaurant_id,
       menuItemIds,
+      customerId,
     );
     const pricedOrder = priceOrder(input, menuItems);
 
