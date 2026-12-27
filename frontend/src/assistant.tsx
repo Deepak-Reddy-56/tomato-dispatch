@@ -53,7 +53,7 @@ function DataChart({ chart }: { chart: Chart }) {
 type AssistantProps = { role: "customer" | "restaurant"; order?: Order | null; clearOrder?: () => void };
 
 /** One launcher per role workspace. Minimize without discarding the latest answer. */
-export function FloatingAssistant({ aboveCart = false, ...props }: AssistantProps & { aboveCart?: boolean }) {
+export function FloatingAssistant({ aboveCart = false, atCheckout = false, ...props }: AssistantProps & { aboveCart?: boolean; atCheckout?: boolean }) {
   const [open, setOpen] = useState(false);
   const [visited, setVisited] = useState(false);
   const { pathname, search } = useLocation();
@@ -96,7 +96,7 @@ export function FloatingAssistant({ aboveCart = false, ...props }: AssistantProp
   }
 
   return <>
-    <button ref={launcher} type="button" className={"assistant-launcher" + (aboveCart ? " above-cart" : "")}
+    <button ref={launcher} type="button" className={"assistant-launcher" + (aboveCart ? " above-cart" : "") + (atCheckout ? " at-checkout" : "")}
       hidden={open} aria-label="Open Tomato assistant" aria-expanded={open} aria-controls={panelId}
       title="Ask Tomato" onClick={() => { setVisited(true); setOpen(true); }}>
       <NavIcon name="support"/>
@@ -106,7 +106,7 @@ export function FloatingAssistant({ aboveCart = false, ...props }: AssistantProp
       <header className="assistant-header">
         <h2 id={titleId}>{props.role === "customer" ? "Ask Tomato" : "Kitchen insights"}</h2>
         <button ref={closeButton} type="button" className="assistant-close" aria-label="Close Tomato assistant" onClick={close}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          <NavIcon name="close" size={20}/>
         </button>
       </header>
       {visited && <Assistant {...props}/>}

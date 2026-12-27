@@ -1,0 +1,64 @@
+/* Rail on wide screens, tab bar on phones. Same links, same order. */
+.workspace { min-height: 100svh; padding-left: var(--rail); }
+.dock {
+  position: fixed; z-index: 20; inset: 0 auto 0 0; width: var(--rail);
+  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px;
+  background: var(--forest); color: #f7f3ea;
+}
+.dock-link { position: relative; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 12px; transition: background-color 150ms ease; }
+.dock-link[aria-current="page"] { background: #f1efe4; color: var(--forest); }
+.dock-link:focus-visible { outline-color: #f0c98a; outline-offset: 2px; }
+.dock-icon { position: relative; display: grid; }
+.dock-badge {
+  position: absolute; top: -9px; right: -11px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--tomato); color: #fff; box-shadow: 0 0 0 2px var(--forest);
+  font-size: .68rem; font-weight: 750; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
+  animation: badge-in 200ms var(--ease-out);
+}
+@keyframes badge-in { from { transform: scale(.6); opacity: 0; } }
+.dock-short { display: none; }
+.dock-label {
+  position: absolute; left: calc(100% + 12px); top: 50%; padding: 8px 12px; border-radius: var(--r-control);
+  background: var(--forest); color: #fffaf0; font-size: .85rem; font-weight: 650; line-height: 1.3; white-space: nowrap; pointer-events: none;
+  opacity: 0; transform: translate(-8px, -50%); transition: opacity 120ms ease, transform 180ms var(--ease-out);
+}
+.dock-link:focus-visible .dock-label { opacity: 1; transform: translate(0, -50%); }
+@media (hover: hover) {
+  .dock-link:hover:not([aria-current="page"]) { background: var(--forest-light); }
+  .dock-link:hover .dock-label { opacity: 1; transform: translate(0, -50%); transition-delay: 60ms; }
+}
+
+.topbar, .main { width: 100%; max-width: 1320px; margin-inline: auto; padding-inline: clamp(16px, 3.2vw, 44px); }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 14px 10px; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; padding-block: 8px 104px; }
+.brand { display: flex; align-items: center; gap: 9px; color: var(--forest); font-size: 1.6rem; letter-spacing: -.055em; line-height: 1; }
+.brand-mark { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%; background: var(--tomato); color: #fff; font-size: 1.5rem; font-weight: 800; }
+
+.account-menu { position: relative; min-width: 0; }
+.account-menu summary { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 3px 3px 3px 14px; border-radius: 99px; cursor: pointer; list-style: none; transition: background-color 150ms ease; }
+.account-menu summary::-webkit-details-marker { display: none; }
+.account-menu[open] summary { background: var(--sunken); }
+.account-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; font-weight: 620; }
+.avatar { display: grid; place-items: center; width: 38px; height: 38px; flex-shrink: 0; border-radius: 50%; background: var(--forest); color: var(--panel); font-weight: 720; }
+.account-menu-body {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: min(240px, 83vw); display: grid; gap: 8px; padding: 16px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-surface); box-shadow: 0 12px 30px #2927211f; overflow-wrap: anywhere;
+  transform-origin: top right; animation: menu-in 150ms var(--ease-out);
+}
+@keyframes menu-in { from { opacity: 0; transform: scale(.97); } }
+.account-menu-body small { display: block; color: var(--muted); text-transform: capitalize; }
+@media (hover: hover) { .account-menu summary:hover { background: var(--sunken); } }
+
+@media (max-width: 700px) {
+  :root { --rail: 0px; --tabbar: calc(62px + env(safe-area-inset-bottom, 0px)); }
+  .dock { inset: auto 0 0; width: 100%; height: var(--tabbar); flex-direction: row; align-items: stretch; gap: 0; padding: 5px 4px calc(5px + env(safe-area-inset-bottom, 0px)); }
+  .dock-link { flex: 1 1 0; width: auto; height: auto; min-width: 0; align-content: center; gap: 3px; border-radius: 10px; color: #dfe3d8; }
+  .dock-label { display: none; }
+  .dock-short { display: block; font-size: .69rem; font-weight: 620; line-height: 1.2; }
+  .topbar { padding-block: 10px 6px; }
+  .main { gap: 20px; padding-block: 6px calc(var(--tabbar) + 84px); }
+  .brand { font-size: 1.45rem; }
+  .brand-mark { width: 30px; height: 30px; font-size: 1.3rem; }
+  .account-name { max-width: 130px; }
+}
+@media print { .workspace { padding: 0; min-height: 0; } .dock, .topbar, .skip { display: none; } }

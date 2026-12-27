@@ -3,15 +3,9 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { json, money, short, titleCase, type Order } from "./api";
 import { useAuth } from "./auth";
-import {
-  Empty,
-  ErrorText,
-  Metric,
-  OrderList,
-  Panel,
-  StatusAction,
-  useAction,
-} from "./components";
+import { Link } from "react-router-dom";
+import { NavIcon } from "./navigation";
+import { Empty, ErrorText, Metric, OrderList, PageHead, StatusAction, useAction, type ViewProps } from "./components";
 
 type Offer = {
   offer_id: string;
@@ -25,13 +19,13 @@ type Stop = {
   action: string;
   latitude: number;
   longitude: number;
-  distance_from_previous_km?: number;
+  cumulative_km?: number;
 };
 type Route = {
   location: { latitude: number; longitude: number } | null;
   order_count: number;
   method: string;
-  route: { stops: Stop[]; total_distance_km: number } | null;
+  route: { stops: Stop[] } | null;
 };
 function useLocationSharing(id: string) {
   const { api } = useAuth();
@@ -123,14 +117,13 @@ function OfferCard({ offer }: { offer: Offer }) {
     [["offers"], ["route"], ["orders"]],
   );
   return (
-    <article className="offer">
-      <div>
-        <b>Delivery offer {short(offer.order_id)}</b>
-        <small>
-          {money(offer.total_cents)} order total · {remaining}s remaining
-        </small>
+    <article className={"offer" + (remaining <= 10 ? " is-urgent" : "")}>
+      <div className="offer-top">
+        <div><strong>Delivery offer {short(offer.order_id)}</strong><small>{money(offer.total_cents)} order total</small></div>
+        <span className="offer-clock">{remaining}s<span className="sr-only"> remaining</span></span>
       </div>
-      <div className="buttons">
+      <progress className="offer-time" value={Math.min(30, remaining)} max={30} aria-hidden="true" />
+      <div className="offer-actions">
         <button
           disabled={!remaining || respond.isPending}
           onClick={() => respond.mutate("accept")}
@@ -162,9 +155,12 @@ function ShiftCapacity({ id }: { id: string }) {
     api<Capacity>("/api/riders/" + id + "/capacity", json({ capacity }, "PATCH")),
     [["capacity", id], ["route"], ["offers"]]);
   const chosen = choice ?? data?.capacity ?? 2;
-  return <Panel title="Carrying capacity" subtitle="Set the number of orders you can safely carry this shift. You can change it at any time.">
+  return <section className="panel capacity">
+    <h2>Carrying capacity</h2>
     <ErrorText error={error} />
     {data && <>
+      <div className="capacity-slots" aria-hidden="true">{Array.from({ length: data.capacity }, (_, i) =>
+        <i key={i} className={i < data.active ? "active" : i < data.active + data.reserved ? "reserved" : ""}/>)}</div>
       <div className="metrics">
         <Metric label="Current limit" value={data.capacity} />
         <Metric label="Assigned / reserved" value={data.active + " / " + data.reserved} />
@@ -179,9 +175,18 @@ function ShiftCapacity({ id }: { id: string }) {
       </form>
       <ErrorText error={update.error} />
     </>}
-  </Panel>;
+  </section>;
 }
-export function Rider({ section }: { section: string }) {
+const stopLabel = (stop: Stop) => (stop.action === "PICKUP" ? "Pick up " : stop.action === "DROPOFF" ? "Drop off " : titleCase(stop.action) + " ") + short(stop.order_id);
+const stopDistance = (stop: Stop) => stop.cumulative_km === undefined ? null : stop.cumulative_km.toFixed(1) + " km along route";
+function RouteMap({ route }: { route: Route | undefined }) {
+  if (!route?.location) return <div className="map-waiting"><NavIcon name="pickup" size={28}/><p>Your map appears once Tomato confirms a fresh GPS position.</p></div>;
+  const stops = route.route?.stops ?? [];
+  return <LiveMap options={{ rider: route.location, stops,
+    orders: stops.filter(stop => stop.action === "DROPOFF").map(stop => ({ id: stop.order_id, dropoff: stop })) }}
+    locationLabel="Your confirmed GPS position and approximate planned stops." />;
+}
+export function Rider({ section, onBadge }: ViewProps) {
   const { api, account } = useAuth();
   const id = account!.id;
   const gps = useLocationSharing(id);
@@ -195,15 +200,19 @@ export function Rider({ section }: { section: string }) {
     queryFn: () => api<Route>("/api/riders/" + id + "/route"),
     refetchInterval: 5000,
   });
+  const live = offers.data?.offers ?? [];
+  const stops = route.data?.route?.stops ?? [];
+  useEffect(() => { onBadge("offers", live.length); }, [live.length, onBadge]);
+  useEffect(() => { onBadge("orders", route.data?.order_count ?? 0); }, [route.data?.order_count, onBadge]);
   return (
     <>
-      <section className="rider-hero" id="shift">
+      <section className={"rider-status" + (gps.sharing ? " is-online" : "")} id="shift">
         <div>
           <h1>{gps.sharing ? "Location sharing on" : "Ready to ride?"}</h1>
           <p>
             {gps.sharing
-              ? "Your browser shares fresh GPS coordinates every five seconds."
-              : "Enable GPS to become available for dispatch."}
+              ? gps.last ? "Last position confirmed at " + gps.last.toLocaleTimeString("en-IN") : "Waiting for your first GPS position"
+              : "Share your location to receive offers."}
           </p>
         </div>
         <button
@@ -214,72 +223,60 @@ export function Rider({ section }: { section: string }) {
         </button>
       </section>
       <ErrorText error={gps.error} />
-      {section === "shift" && <div className="metrics">
-        <Metric
-          label="Backend availability"
-          value={
-            route.data ? (route.data.location ? "Online" : "Offline") : "—"
-          }
-          detail={
-            !gps.sharing ? "Last ping expires after 60s" : "Fresh GPS required"
-          }
-        />
-        <Metric label="Active orders" value={route.data?.order_count ?? "—"} />
-        <Metric
-          label="Last confirmed ping"
-          value={gps.last ? gps.last.toLocaleTimeString() : "—"}
-        />
+      <p className="sr-only" role="status">{live.length ? live.length + (live.length === 1 ? " offer waiting" : " offers waiting") : ""}</p>
+      {section === "shift" && <div className="shift">
+        <div className="shift-map">
+          <RouteMap route={route.data}/>
+          <div className="metrics">
+            <Metric label="Backend availability" value={route.data ? (route.data.location ? "Online" : "Offline") : "—"}
+              detail={gps.sharing ? undefined : "Goes offline 60s after your last position"}/>
+            <Metric label="Active orders" value={route.data?.order_count ?? "—"} />
+          </div>
+        </div>
+        <div className="shift-side">
+          {live.map(offer => <OfferCard key={offer.offer_id} offer={offer}/>)}
+          {stops[0] && <section className="next-stop">
+            <small>Next stop</small>
+            <strong>{stopLabel(stops[0])}</strong>
+            <div><span>{stopDistance(stops[0])}</span><Link className="button-link" to="/rider/orders">Go to delivery</Link></div>
+          </section>}
+          <ShiftCapacity id={id} />
+        </div>
       </div>}
-      {section === "shift" && <ShiftCapacity id={id} />}
-      {section === "offers" && <Panel
-          title="Incoming offers" id="offers"
-          subtitle="Accept before the server-side 30-second timeout"
-        >
-          <ErrorText error={offers.error} />
-          {offers.isPending ? (
-            <Empty>Checking offers…</Empty>
-          ) : offers.data?.offers.length ? (
-            offers.data.offers.map((offer) => (
-              <OfferCard key={offer.offer_id} offer={offer} />
-            ))
-          ) : (
-            <Empty>No live offers. Stay online to receive orders.</Empty>
-          )}
-        </Panel>}
-        {section === "route" && <Panel
-          title="Planned route" id="route"
-          subtitle="Geographic route estimate from dispatch, not road navigation"
-        >
-          <ErrorText error={route.error} />
-          {route.data?.location && <LiveMap options={{ rider: route.data.location, stops: route.data.route?.stops ?? [],
-            orders: (route.data.route?.stops ?? []).filter(stop => stop.action === "DROPOFF").map(stop => ({ id: stop.order_id, dropoff: stop })) }}
-            locationLabel="Your confirmed GPS position and approximate planned stops." />}
-
-          {route.data?.route?.stops.length ? (
+      {section === "offers" && <section className="page-section" id="offers">
+        <PageHead title="Incoming offers" subtitle="Each offer stays open for 30 seconds."/>
+        <ErrorText error={offers.error} />
+        {offers.isPending ? <Empty>Checking offers…</Empty> : live.length ?
+          <div className="offer-grid">{live.map((offer) => <OfferCard key={offer.offer_id} offer={offer} />)}</div> :
+          <Empty>{gps.sharing ? "No live offers. Stay online to receive orders." : "Go online to receive offers."}</Empty>}
+      </section>}
+      {section === "route" && <section className="page-section" id="route">
+        <PageHead title="Planned route" subtitle="A distance-based plan of your stops, not turn-by-turn navigation."/>
+        <ErrorText error={route.error} />
+        <div className="route-layout">
+          <RouteMap route={route.data}/>
+          {stops.length ? (
             <ol className="stops">
-              {route.data.route.stops.map((stop, index) => (
-                <li key={stop.order_id + stop.action}>
+              {stops.map((stop, index) => (
+                <li key={stop.order_id + stop.action} className={stop.action === "PICKUP" ? "is-pickup" : "is-dropoff"}>
                   <span className="stop-number">{index + 1}</span>
                   <div>
-                    <b>
-                      {titleCase(stop.action)} {short(stop.order_id)}
-                    </b>
-                    <small>
-                      {stop.latitude.toFixed(5)}, {stop.longitude.toFixed(5)}
-                    </small>
+                    <strong>{stopLabel(stop)}</strong>
+                    <small>{stop.latitude.toFixed(5)}, {stop.longitude.toFixed(5)}</small>
                   </div>
+                  <span className="stop-distance">{stopDistance(stop)}</span>
                 </li>
               ))}
             </ol>
           ) : (
             <Empty>No active planned stops.</Empty>
           )}
-        </Panel>}
-      {section === "orders" && <Panel
-        title="Assigned deliveries" id="orders"
-        subtitle="Request confirmation at the doorstep; the customer confirms receipt."
-      >
+        </div>
+      </section>}
+      {section === "orders" && <section className="page-section" id="orders">
+        <PageHead title="Deliveries" subtitle="Request confirmation at the door. The customer confirms receipt."/>
         <OrderList
+          empty="Accepted deliveries appear here."
           action={(order) => (
             <>
               {order.status === "READY" && (
@@ -295,11 +292,9 @@ export function Rider({ section }: { section: string }) {
             </>
           )}
         />
-      </Panel>}
-      <p className="muted small">
-        Keep this page open while available. Background mobile browsers may
-        suspend GPS and requests. Stopping sharing or closing the page lets the
-        backend mark the rider offline after its existing 60-second timeout.
+      </section>}
+      <p className="fine-print">
+        Keep this page open while you are online. Phones can pause GPS in the background, and you go offline 60 seconds after your last position.
       </p>
     </>
   );

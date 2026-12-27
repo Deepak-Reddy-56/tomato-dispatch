@@ -2,21 +2,15 @@ import { LiveMap } from "./liveMap";
 import { FloatingAssistant } from "./assistant";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
+import { DishOrbit } from "./dishOrbit";
 import { MenuPhoto } from "./menuPhoto";
 import { ReceiptPrinter } from "./receipt";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./auth";
 import { MenuPrice } from "./menuPrice";
 import { json, money, short, titleCase, type Item, type Order, type DeliveryRequest, type Deal } from "./api";
-import {
-  Empty,
-  ErrorText,
-  Metric,
-  OrderList,
-  Panel,
-  StatusAction,
-  useAction,
-} from "./components";
+import { NavIcon } from "./navigation";
+import { Empty, ErrorText, OrderList, PageHead, Stepper, StatusAction, useAction, type ViewProps } from "./components";
 
 type Restaurant = {
   id: string;
@@ -27,6 +21,7 @@ type Restaurant = {
 };
 type Tracking = {
   status: string;
+  payment_status?: string;
   eta_minutes: number | null;
   eta_status: string;
   rider_location: { latitude: number; longitude: number } | null;
@@ -51,14 +46,42 @@ function ConfirmReceipt({ orderId, deliveryRequest }: { orderId: string; deliver
   </div>;
 }
 
+// Readable wording for the tracking API's eta_status codes.
+const etaReasons: Record<string, string> = {
+  unassigned: "Finding a rider",
+  stale_rider_location: "Waiting for a fresh rider location",
+  missing_delivery_location: "This order has no delivery location",
+  missing_pickup_location: "The kitchen has not set its pickup point",
+  no_route: "No route found to your address",
+  routing_unavailable: "Route estimates are unavailable right now",
+  routing_not_configured: "Route estimates are not available",
+};
 function etaMessage(state: Tracking): string {
   if (state.status === "DELIVERED") return "Delivery complete";
   if (state.status === "CANCELLED") return "Order cancelled";
   if (state.eta_minutes !== null) return state.eta_status === "approximate" ? "Approximate arrival" : "Estimated arrival";
   if (state.status === "PLACED" || state.status === "ACCEPTED") return "Available once your order is ready";
-  if (state.eta_status === "unassigned") return "Finding a rider";
-  if (state.eta_status === "stale_rider_location") return "Waiting for a fresh location";
-  return "An estimate is not available yet";
+  return etaReasons[state.eta_status] ?? "An estimate is not available yet";
+}
+function headline(state: Tracking): string {
+  switch (state.status) {
+    case "PLACED": return state.payment_status && state.payment_status !== "SUCCEEDED" ? "Waiting for payment" : "Waiting for the kitchen to accept";
+    case "ACCEPTED": return "The kitchen has accepted your order";
+    case "READY": return state.eta_status === "unassigned" ? "Ready, finding a rider" : "Ready for pickup";
+    case "PICKED_UP": return "On the way to you";
+    default: return titleCase(state.status);
+  }
+}
+const lifecycle = [["PLACED", "Placed"], ["ACCEPTED", "Accepted"], ["READY", "Ready"], ["PICKED_UP", "Picked up"], ["DELIVERED", "Delivered"]];
+function OrderProgress({ status }: { status: string }) {
+  const current = lifecycle.findIndex(([id]) => id === status);
+  if (current < 0) return null;
+  return <ol className="lifecycle" aria-label="Order progress">
+    {lifecycle.map(([id, label], index) => <li key={id} className={index < current || status === "DELIVERED" ? "done" : index === current ? "current" : ""}
+      aria-current={index === current ? "step" : undefined}>
+      <span className="lifecycle-dot">{(index < current || status === "DELIVERED") && <NavIcon name="check" size={13}/>}</span>{label}
+    </li>)}
+  </ol>;
 }
 
 function TrackingPanel({
@@ -158,109 +181,61 @@ function TrackingPanel({
   // old SSE snapshot, including a handoff that has expired or completed.
   const state = !live || (result.data && result.data.observed_at > live.observed_at)
     ? result.data : live;
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panel.current?.scrollIntoView({ block: "start" });
+    panel.current?.focus({ preventScroll: true });
+  }, []);
+  const showMap = !!state && ["READY", "PICKED_UP"].includes(state.status) && !!(state.rider_location || state.delivery_location);
   return (
-    <Panel
-      title={"Track order " + short(order.id)}
-      subtitle="Follow your order in real time"
-    >
-      <div className="buttons">
-        <span
-          className={
-            "badge " +
-            (["Live", "Complete"].includes(connection) ? "green" : "amber")
-          }
-        >
-          {connection}
-        </span>
-        <button className="secondary" onClick={onClose}>
-          Close tracking
-        </button>
-      </div>
+    <section className={"tracking" + (showMap ? " has-map" : "")} ref={panel} tabIndex={-1} aria-label="Order tracking">
+      <header className="tracking-head">
+        <h2>Track order {short(order.id)}</h2>
+        <span className={"badge " + (["Live", "Complete"].includes(connection) ? "green" : "amber")}>{connection}</span>
+        <button className="secondary" onClick={onClose}>Close tracking</button>
+      </header>
       <ErrorText error={result.error} />
-      {state ? (
-        <>
-          <div className="metrics">
-            <Metric label="Status" value={titleCase(state.status)} />
-            <Metric
-              label="ETA"
-              value={
-                state.eta_minutes === null
-                  ? "Unavailable"
-                  : state.eta_minutes + " min"
-              }
-              detail={etaMessage(state)}
-            />
-          </div>
-          <div className="tracking-card">
-            <div className="location-dot" />
-            <div>
-              <b>Rider location</b>
-              <p>
-                {state.rider_location
-                  ? "Rider location is updating live."
-                  : ["DELIVERED", "CANCELLED"].includes(state.status)
-                    ? "Location sharing for this order has ended."
-                    : "Waiting for an assigned rider with a fresh location."}
-              </p>
+      {state ? <>
+        {showMap && <LiveMap options={{
+          origin: state.status === "READY" ? state.pickup_location : null,
+          rider: state.rider_location,
+          orders: state.delivery_location ? [{ id: order.id, dropoff: state.delivery_location, label: "Your address" }] : [],
+        }} locationLabel={state.rider_location ? "Rider position from the latest confirmed GPS update." : "No fresh rider position."} />}
+        <div className="tracking-info">
+          <div className="tracking-now">
+            <div><small>{order.restaurant_name}</small><strong>{headline(state)}</strong></div>
+            <div className="tracking-eta">
+              {state.eta_minutes !== null && <strong>{state.eta_minutes} min</strong>}
+              <small>{etaMessage(state)}</small>
             </div>
           </div>
-          {["READY", "PICKED_UP"].includes(state.status) && (state.rider_location || state.delivery_location) && (
-            <LiveMap options={{
-              origin: state.status === "READY" ? state.pickup_location : null,
-              rider: state.rider_location,
-              orders: state.delivery_location ? [{ id: order.id, dropoff: state.delivery_location, label: "Your address" }] : [],
-            }} locationLabel={state.rider_location ? "Rider position from the latest confirmed GPS update." : "No fresh rider position."} />
-          )}
+          <OrderProgress status={state.status} />
           {state.status === "PICKED_UP" && state.delivery_request && (
             <ConfirmReceipt key={state.delivery_request.request_id} orderId={order.id} deliveryRequest={state.delivery_request} />
           )}
-        </>
-      ) : (
-        <Empty>Loading tracking…</Empty>
-      )}
-      <div className="buttons">
-        <button
-          className="secondary"
-          onClick={() => ask.mutate("Where is my order?")}
-          disabled={ask.isPending}
-        >
-          Where is my order?
-        </button>
-        <button
-          className="secondary"
-          onClick={() => ask.mutate("Why is it late?")}
-          disabled={ask.isPending}
-        >
-          Why is it late?
-        </button>
-      </div>
-      <ErrorText error={ask.error} />
-      {answer && (
-        <p className="callout" role="status">
-          {answer}
-        </p>
-      )}
-    </Panel>
+          <p className="tracking-note">
+            {state.rider_location
+              ? "Rider location is updating live."
+              : ["DELIVERED", "CANCELLED"].includes(state.status)
+                ? "Location sharing for this order has ended."
+                : "The map follows your rider once one is assigned and sharing a fresh location."}
+          </p>
+          <div className="buttons">
+            <button className="secondary" onClick={() => ask.mutate("Where is my order?")} disabled={ask.isPending}>Where is my order?</button>
+            <button className="secondary" onClick={() => ask.mutate("Why is it late?")} disabled={ask.isPending}>Why is it late?</button>
+          </div>
+          <ErrorText error={ask.error} />
+          {answer && <p className="callout" role="status">{answer}</p>}
+        </div>
+      </> : <Empty>Loading tracking…</Empty>}
+    </section>
   );
 }
-function FeaturedDish({ items, onAdd }: { items: Item[]; onAdd: (id: string) => void }) {
-  const [index, setIndex] = useState(0);
-  const featured = items.filter(i => i.available && i.photo_url);
-  const item = featured[index % Math.max(1,featured.length)];
-  if (!item) return null;
-  return <section className="featured-dish" aria-label="Featured menu photos">
-    <div className="featured-copy"><h2>{item.name}</h2><MenuPrice item={item}/>
-      <button className="featured-add" onClick={()=>onAdd(item.id)}>Add featured dish</button>
-      {featured.length > 1 && <div className="carousel-controls">
-        <button className="secondary" aria-label="Previous dish" onClick={() => setIndex((index + featured.length - 1) % featured.length)}>←</button>
-        <span aria-live="polite">{index % featured.length + 1} / {featured.length}</span>
-        <button className="secondary" aria-label="Next dish" onClick={() => setIndex((index + 1) % featured.length)}>→</button>
-      </div>}
-    </div>
-    <MenuPhoto key={item.id} item={item} className="featured-photo"/>
-  </section>;
-}
-export function Customer({ section }: { section: string }) {
+/**
+ * Slides are keyed by an unbounded position, so each dish keeps its element
+ * while CSS transitions carry it left or right. Reversing mid-move is smooth.
+ */
+export function Customer({ section, onBadge }: ViewProps) {
   const { api, account } = useAuth();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -321,6 +296,7 @@ export function Customer({ section }: { section: string }) {
     ? Object.keys(cart).filter(id => cart[id] > 0 && !availableIds.has(id))
     : [];
   const cartQuantity = Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
+  useEffect(() => { onBadge("cart", cartQuantity); }, [cartQuantity, onBadge]);
   const total =
     menu.data?.items.reduce(
       (sum, item) => sum + (item.available ? (cart[item.id] ?? 0) * item.price_cents : 0),
@@ -376,84 +352,67 @@ export function Customer({ section }: { section: string }) {
     navigate("/customer/menu?restaurant=" + next.id);
   }
   const visibleRestaurants = restaurants.data?.restaurants.filter(r => r.name.toLowerCase().includes(search.toLowerCase()));
+  const changeQuantity = (id: string, step: 1 | -1) => setCart(current =>
+    ({ ...current, [id]: Math.min(100, Math.max(0, (current[id] ?? 0) + step)) }));
+  const dishes = menu.data?.items.filter(item => item.name.toLowerCase().includes(menuSearch.toLowerCase()));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (cartQuantity > 0 && !blockedIds.length) checkout.mutate(undefined);
   };
+  const mockPayments = config.data?.mock_payments;
+  const paymentNote = <p className="fine-print">{mockPayments
+    ? "Evaluation checkout uses mock payments only. No money is charged."
+    : "A real checkout provider has not been configured. New orders remain unpaid until a valid signed payment arrives."}</p>;
   return (
     <>
-      {section === "explore" && <><div className="customer-hero">
-        <div>
-          <h1>
-            What sounds good,
-            <br />
-            {account?.display_name.split(" ")[0]}?
-          </h1>
-          <p>
-            Explore kitchens, build your order and follow it to your doorstep.
-          </p>
-        </div>
-
-      </div>
-      <Panel
-        title="Explore restaurants" id="explore"
-        subtitle="Approved kitchens on Tomato"
-      >
-        <label className="search">
-          Filter this page
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Find a kitchen"
-          />
-        </label>
-        <ErrorText error={restaurants.error} />
-        {restaurants.isPending && <Empty>Loading kitchens…</Empty>}
-        <div className="restaurant-grid">
-          {visibleRestaurants
-            ?.map((r) => (
+      {section === "explore" && <>
+        <section className="hero">
+          <div className="hero-photo" aria-hidden="true" />
+          <div className="hero-copy">
+            <h1>What sounds good, {account?.display_name.split(" ")[0]}?</h1>
+            <label className="hero-search">
+              <span className="sr-only">Search kitchens on this page</span>
+              <NavIcon name="search"/>
+              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search kitchens"/>
+            </label>
+          </div>
+        </section>
+        <section className="page-section" id="explore">
+          <header className="section-head"><h2>{search ? "Matching kitchens" : "Kitchens on Tomato"}</h2></header>
+          <ErrorText error={restaurants.error} />
+          {restaurants.isPending && <Empty>Loading kitchens…</Empty>}
+          <div className="kitchen-grid">
+            {visibleRestaurants?.map((r) => (
               <button
                 key={r.id}
-                className={
-                  "restaurant-card " +
-                  (r.id === restaurant?.id ? "selected" : "")
-                }
+                className={"kitchen-card" + (r.pickup_ready && r.has_menu ? "" : " is-closed")}
                 onClick={() => choose(r)}
                 aria-pressed={r.id === restaurant?.id}
               >
-                {r.featured_photo_url ? <img className="restaurant-photo" src={r.featured_photo_url} alt={"Menu dish from " + r.name} loading="lazy" decoding="async"/> :
-                <span className="restaurant-letter">{r.name.slice(0, 1).toUpperCase()}</span>}
-                <div>
+                <span className="kitchen-photo">
+                  {r.featured_photo_url ? <img src={r.featured_photo_url} alt={"Menu dish from " + r.name} loading="lazy" decoding="async"/> :
+                    <span className="kitchen-letter" aria-hidden="true">{r.name.slice(0, 1).toUpperCase()}</span>}
+                </span>
+                <span className="kitchen-text">
                   <strong>{r.name}</strong>
-                  <small>{!r.pickup_ready ? "Completing pickup setup" : r.has_menu ? "View menu" : "No items available"}</small>
-                </div>
-
+                  <small>{!r.pickup_ready ? "Not taking orders yet" : r.has_menu ? "View menu" : "No items available"}</small>
+                </span>
               </button>
             ))}
-        </div>
-        {visibleRestaurants?.length === 0 && <Empty>{search ? "No kitchens match your search on this page." : "No approved kitchens are available yet."}</Empty>}
-        <div className="buttons">
-          <button
-            className="secondary"
-            disabled={!cursor}
-            onClick={() => setCursor(null)}
-          >
-            First page
-          </button>
-          <button
-            className="secondary"
-            disabled={!restaurants.data?.next}
-            onClick={() => setCursor(restaurants.data!.next)}
-          >
-            Next page
-          </button>
-        </div>
-      </Panel></>}
-      {section === "deals" && <Panel title="Available deals" id="deals" subtitle="Live discounts at kitchens taking orders">
+          </div>
+          {visibleRestaurants?.length === 0 && <Empty>{search ? "No kitchens match your search on this page." : "No approved kitchens are available yet."}</Empty>}
+          {(cursor || restaurants.data?.next) && <div className="buttons">
+            <button className="secondary" disabled={!cursor} onClick={() => setCursor(null)}>First page</button>
+            <button className="secondary" disabled={!restaurants.data?.next} onClick={() => setCursor(restaurants.data!.next)}>Next page</button>
+          </div>}
+        </section>
+      </>}
+      {section === "deals" && <section className="page-section" id="deals">
+        <PageHead title="Deals" subtitle="Live discounts at kitchens taking orders"/>
         <ErrorText error={deals.error}/>
         {deals.isPending && <Empty>Finding deals…</Empty>}
         {deals.data?.deals.length === 0 && <Empty>No active discounts right now.</Empty>}
-        <div className="restaurant-grid">
+        <div className="kitchen-grid">
           {deals.data?.deals.map(deal => <article className="deal-card" key={deal.id}>
             <MenuPhoto item={deal}/><div><strong>{deal.name}</strong><small>{deal.restaurant_name}</small><MenuPrice item={deal}/></div>
             <button className="secondary" aria-label={"View "+deal.name+" deal"} onClick={() => choose({
@@ -461,167 +420,138 @@ export function Customer({ section }: { section: string }) {
             })}>View menu</button>
           </article>)}
         </div>
-      </Panel>}
+      </section>}
       {section === "menu" && <ErrorText error={detail.error}/>}
       {section === "menu" && !restaurant && <Empty>Choose a kitchen to view its menu. <Link className="text-link" to="/customer">Explore kitchens</Link></Empty>}
       {section === "menu" && restaurant && <>
-          <div className="menu-toolbar"><Link className="text-link" to="/customer">← Explore kitchens</Link><Link className="button-link" to="/customer/cart">Cart · {cartQuantity}</Link></div>
-          <FeaturedDish key={restaurant.id} items={menu.data?.items ?? []} onAdd={id => setCart(current => ({...current,[id]:Math.min(100,(current[id]??0)+1)}))}/>
-          <Panel title={restaurant.name + " menu"}>
-            <label className="search">Find a dish<input value={menuSearch} onChange={e=>setMenuSearch(e.target.value)} placeholder="Search menu"/></label>
-            {(!restaurant.pickup_ready) && <p className="callout">This kitchen is not taking orders yet. Check back once its pickup location is ready.</p>}
-            <ErrorText error={menu.error} />
-            {menu.isPending && <Empty>Loading menu…</Empty>}
-            {menu.data?.items.length === 0 && (
-              <Empty>No active menu items.</Empty>
-            )}
-            {menu.data?.items.filter(item=>item.name.toLowerCase().includes(menuSearch.toLowerCase())).map((item) => (
-              <div className="menu-row dish-row" key={item.id}>
-                <MenuPhoto item={item}/><div>
-                  <b>{item.name}</b>
+        <div className="menu-head">
+          <Link className="back-link" to="/customer"><NavIcon name="back" size={18}/>Explore kitchens</Link>
+          <h1>{restaurant.name}</h1>
+          <label className="search-field">
+            <span className="sr-only">Find a dish</span><NavIcon name="search" size={19}/>
+            <input type="search" value={menuSearch} onChange={e=>setMenuSearch(e.target.value)} placeholder="Search menu"/>
+          </label>
+        </div>
+        {!restaurant.pickup_ready && <p className="callout">This kitchen is not taking orders yet. Check back once its pickup location is ready.</p>}
+        {!menuSearch && <DishOrbit key={restaurant.id} items={menu.data?.items ?? []} cart={cart} onAdd={id => changeQuantity(id, 1)}/>}
+        <section className="page-section">
+          <h2>{menuSearch ? "Matching dishes" : "Full menu"}</h2>
+          <ErrorText error={menu.error} />
+          {menu.isPending && <Empty>Loading menu…</Empty>}
+          {menu.data?.items.length === 0 && <Empty>No active menu items.</Empty>}
+          {!!menu.data?.items.length && !dishes?.length && <Empty>No dishes match your search.</Empty>}
+          <div className="dish-grid">
+            {dishes?.map((item) => (
+              <article className={"dish" + (item.available ? "" : " is-unavailable")} key={item.id}>
+                <MenuPhoto item={item}/>
+                <div className="dish-text">
+                  <h3>{item.name}</h3>
                   <MenuPrice item={item}/>
                   {!item.available && <span className="badge unavailable">Unavailable</span>}
                 </div>
-                <div className="quantity">
-                  <button
-                    className="secondary"
-                    aria-label={"Remove " + item.name}
-                    disabled={!cart[item.id]}
-                    onClick={() =>
-                      setCart((current) => ({
-                        ...current,
-                        [item.id]: Math.max(0, (current[item.id] ?? 0) - 1),
-                      }))
-                    }
-                  >
-                    −
-                  </button>
-                  <span>{cart[item.id] ?? 0}</span>
-                  <button
-                    aria-label={"Add " + item.name}
-                    disabled={!item.available}
-                    onClick={() =>
-                      setCart((current) => ({
-                        ...current,
-                        [item.id]: Math.min(100, (current[item.id] ?? 0) + 1),
-                      }))
-                    }
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
+                <Stepper name={item.name} quantity={cart[item.id] ?? 0} disabled={!item.available} onChange={step => changeQuantity(item.id, step)}/>
+              </article>
             ))}
-          </Panel>
-          {cartQuantity > 0 && <Link className="cart-ribbon" to="/customer/cart"><span>{cartQuantity} {cartQuantity === 1 ? "item" : "items"} · {money(total)}</span><strong>View cart →</strong></Link>}
+          </div>
+        </section>
+        {cartQuantity > 0 && <Link className="cart-ribbon" to="/customer/cart"><span>{cartQuantity} {cartQuantity === 1 ? "item" : "items"} · {money(total)}</span><strong>View cart<NavIcon name="next" size={18}/></strong></Link>}
       </>}
+      {section === "cart" && <PageHead title="Your cart" subtitle={restaurant && cartQuantity > 0 ? "From " + restaurant.name : undefined}/>}
       {section === "cart" && !restaurant && <Empty>Your cart is empty. <Link className="text-link" to="/customer">Explore kitchens</Link></Empty>}
-      {section === "cart" && restaurant && <Panel
-            title="Your cart"
-            subtitle="Prices confirmed by the backend at checkout"
+      {section === "cart" && restaurant && <form className="checkout" onSubmit={submit}>
+        <section className="cart-items">
+          {menu.data?.items.filter(i => cart[i.id] > 0).map(item => <div className={"cart-line" + (item.available ? "" : " is-unavailable")} key={item.id}>
+            <MenuPhoto item={item}/>
+            <span className="cart-name"><strong>{item.name}</strong><small>{item.available ? money(item.price_cents) + " each" : "Unavailable"}</small></span>
+            <Stepper name={item.name} quantity={cart[item.id]} disabled={!item.available} onChange={step => changeQuantity(item.id, step)}
+              addLabel="Add one " removeLabel="Remove one "/>
+            <strong className="amount">{item.available ? money(cart[item.id] * item.price_cents) : "—"}</strong>
+          </div>)}
+          {cartQuantity === 0 && <Empty>Nothing in your cart yet.</Empty>}
+          {blockedIds.length > 0 && <div className="callout" role="status">
+            <p>Some items in your cart are unavailable. Remove them before placing an order. The total excludes them.</p>
+            <button type="button" className="secondary" onClick={() => setCart(current =>
+              Object.fromEntries(Object.entries(current).filter(([id]) => !blockedIds.includes(id)))
+            )}>Remove unavailable items</button>
+          </div>}
+          <Link className="back-link" to={"/customer/menu?restaurant=" + restaurant.id}><NavIcon name="back" size={18}/>Continue shopping</Link>
+        </section>
+        <section className="panel order-summary">
+          <h2>Deliver to</h2>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() =>
+              navigator.geolocation?.getCurrentPosition(
+                (p) => {
+                  setLat(String(p.coords.latitude));
+                  setLng(String(p.coords.longitude));
+                },
+                () =>
+                  setNotice(
+                    "Location unavailable; enter coordinates manually.",
+                  ),
+                { timeout: 10000 },
+              )
+            }
           >
-            <form className="form" onSubmit={submit}>
-              <Link className="text-link" to={"/customer/menu?restaurant=" + restaurant.id}>← Continue shopping</Link>
-              {menu.data?.items.filter(i => cart[i.id] > 0).map(item => <div className="cart-line" key={item.id}>
-                <span><strong>{item.name}</strong><small>{cart[item.id]} × {money(item.price_cents)}</small></span>
-                <button type="button" className="secondary" aria-label={"Remove one " + item.name} onClick={() => setCart(current => ({...current,[item.id]:Math.max(0,(current[item.id]??0)-1)}))}>−</button>
-              </div>)}
-              <div className="total">
-                <span>Quantity</span>
-                <strong>{cartQuantity} {cartQuantity === 1 ? "item" : "items"}</strong>
-              </div>
-              {blockedIds.length > 0 && <div className="callout" role="status">
-                <p>Some items in your cart are unavailable. Remove them before placing an order. The total below excludes them.</p>
-                <button type="button" className="secondary" onClick={() => setCart(current =>
-                  Object.fromEntries(Object.entries(current).filter(([id]) => !blockedIds.includes(id)))
-                )}>Remove unavailable items</button>
-              </div>}
-              <div className="total">
-                <span>Estimated total</span>
-                <strong>{money(total)}</strong>
-              </div>
-              {savings > 0 && <p className="success">Estimated savings: {money(savings)}</p>}
-              <div className="two">
-                <label>
-                  Delivery latitude
-                  <input
-                    type="number"
-                    step="any"
-                    min="-85"
-                    max="85"
-                    required
-                    value={lat}
-                    onChange={(event) => setLat(event.target.value)}
-                  />
-                </label>
-                <label>
-                  Delivery longitude
-                  <input
-                    type="number"
-                    step="any"
-                    min="-180"
-                    max="180"
-                    required
-                    value={lng}
-                    onChange={(event) => setLng(event.target.value)}
-                  />
-                </label>
-              </div>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() =>
-                  navigator.geolocation?.getCurrentPosition(
-                    (p) => {
-                      setLat(String(p.coords.latitude));
-                      setLng(String(p.coords.longitude));
-                    },
-                    () =>
-                      setNotice(
-                        "Location unavailable; enter coordinates manually.",
-                      ),
-                    { timeout: 10000 },
-                  )
-                }
-              >
-                Use my location
-              </button>
-              <button
-                disabled={
-                  !restaurant.pickup_ready || detail.isError || !menu.data || menu.isError || cartQuantity === 0 || blockedIds.length > 0 || checkout.isPending
-                }
-              >
-                Place order
-              </button>
-              <ErrorText error={checkout.error} />
-            </form>
-          </Panel>}
+            <NavIcon name="locate" size={17}/>Use my location
+          </button>
+          <div className="form two">
+            <label>
+              Delivery latitude
+              <input type="number" step="any" min="-85" max="85" required value={lat} onChange={(event) => setLat(event.target.value)}/>
+            </label>
+            <label>
+              Delivery longitude
+              <input type="number" step="any" min="-180" max="180" required value={lng} onChange={(event) => setLng(event.target.value)}/>
+            </label>
+          </div>
+          <dl className="bill">
+            <div><dt>Quantity</dt><dd>{cartQuantity} {cartQuantity === 1 ? "item" : "items"}</dd></div>
+            {savings > 0 && <>
+              <div><dt>Menu price</dt><dd>{money(total + savings)}</dd></div>
+              <div className="bill-saving"><dt>Discount</dt><dd>−{money(savings)}</dd></div>
+            </>}
+            <div className="bill-total"><dt>Estimated total</dt><dd>{money(total)}</dd></div>
+          </dl>
+          <button
+            className="primary"
+            disabled={
+              !restaurant.pickup_ready || detail.isError || !menu.data || menu.isError || cartQuantity === 0 || blockedIds.length > 0 || checkout.isPending
+            }
+          >
+            {checkout.isPending ? "Placing order…" : "Place order"}
+          </button>
+          <ErrorText error={checkout.error} />
+          <p className="fine-print">The final price is confirmed when you place the order.</p>
+          {paymentNote}
+        </section>
+      </form>}
+      {(section === "orders" || section === "support") && <PageHead
+        title={section === "support" ? "Order support" : "Your orders"}
+        subtitle={section === "support" ? "Open an order to track it or ask about a delay." : undefined}/>}
       {notice && (
         <p role="status" className="callout">
           {notice}
         </p>
       )}
-      {(section === "cart" || section === "orders") && (config.data?.mock_payments ? (
-        <p className="callout">
-          Evaluation checkout uses mock payments only. No money is charged.
-        </p>
-      ) : (
-        <p className="callout">
-          A real checkout provider has not been configured. New orders remain
-          unpaid until a valid signed payment arrives.
-        </p>
-      ))}
-      {(section === "orders" || section === "support") && <Panel
-        title={section === "support" ? "Order support" : "Your orders"} id="orders"
-        subtitle="Status and payment confirmations from the API"
-      >
+      {(section === "orders" || section === "support") && selected && (
+        <TrackingPanel
+          key={selected.id}
+          order={selected}
+          onClose={() => setSelected(null)}
+        />
+      )}
+      {(section === "orders" || section === "support") && <section className="page-section" id="orders">
         <ErrorText error={pay.error} />
         <OrderList
           onSelect={setSelected}
+          empty="Your orders will appear here."
           action={(order) => (
             <>
               {section === "orders" && order.payment_status === "SUCCEEDED" && <Link className="button-link secondary-link" to={"/customer/receipt/" + order.id}>Receipt</Link>}
-              {section === "orders" && config.data?.mock_payments &&
+              {section === "orders" && mockPayments &&
                 order.status === "PLACED" &&
                 order.payment_status !== "SUCCEEDED" && (
                   <button
@@ -632,7 +562,7 @@ export function Customer({ section }: { section: string }) {
                   </button>
                 )}
               {section === "orders" && order.status === "PLACED" && (
-                <StatusAction order={order} status="CANCELLED" label="Cancel" />
+                <StatusAction order={order} status="CANCELLED" label="Cancel" className="danger" />
               )}
               {order.status === "PICKED_UP" && order.delivery_request && selected?.id !== order.id && (
                 <ConfirmReceipt key={order.delivery_request.request_id} orderId={order.id} deliveryRequest={order.delivery_request} />
@@ -640,16 +570,10 @@ export function Customer({ section }: { section: string }) {
             </>
           )}
         />
-      </Panel>}
-      {(section === "orders" || section === "support") && selected && (
-        <TrackingPanel
-          key={selected.id}
-          order={selected}
-          onClose={() => setSelected(null)}
-        />
-      )}
+        {section === "orders" && paymentNote}
+      </section>}
       {section === "receipt" && <ReceiptPrinter id={receiptId}/>}
-      <FloatingAssistant role="customer" order={selected} clearOrder={() => setSelected(null)} aboveCart={section === "menu" && cartQuantity > 0}/>
+      <FloatingAssistant role="customer" order={selected} clearOrder={() => setSelected(null)} aboveCart={section === "menu" && cartQuantity > 0} atCheckout={section === "cart"}/>
     </>
   );
 }

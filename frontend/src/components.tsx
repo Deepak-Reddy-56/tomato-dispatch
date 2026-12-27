@@ -1,4 +1,5 @@
-import { useState, type ReactNode, type FormEvent } from "react";
+import { useRef, useState, type ReactNode, type FormEvent } from "react";
+import { NavIcon } from "./navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./auth";
 import {
@@ -17,33 +18,31 @@ export function Brand() {
         <b>
           tomato<span className="accent">.</span>
         </b>
-        <small>LIVE DELIVERY</small>
       </span>
     </div>
   );
 }
-export function Panel({
-  title,
-  subtitle,
-  children,
-  className = "",
-  id,
-}: {
-  title: string;
-  subtitle?: string;
-  children: ReactNode;
-  className?: string;
-  id?: string;
+/** Top of a routed page: one h1, optional context and page-level controls. */
+export function PageHead({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) {
+  return <header className="page-head">
+    <div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
+    {children && <div className="page-actions">{children}</div>}
+  </header>;
+}
+export type ViewProps = { section: string; onBadge: (id: string, count: number) => void };
+
+export function Stepper({ name, quantity, onChange, disabled = false, addLabel = "Add ", removeLabel = "Remove " }: {
+  name: string; quantity: number; onChange: (step: 1 | -1) => void; disabled?: boolean; addLabel?: string; removeLabel?: string;
 }) {
-  return (
-    <section id={id} className={"panel " + className}>
-      <header>
-        <h2>{title}</h2>
-        {subtitle && <p>{subtitle}</p>}
-      </header>
-      {children}
-    </section>
-  );
+  const add = useRef<HTMLButtonElement>(null);
+  // The add button stays mounted so keyboard focus survives the first tap.
+  return <div className={"stepper" + (quantity ? "" : " is-empty")}>
+    {quantity > 0 && <button type="button" aria-label={removeLabel + name}
+      onClick={() => { if (quantity === 1) add.current?.focus({ preventScroll: true }); onChange(-1); }}><NavIcon name="minus" size={16}/></button>}
+    {quantity > 0 && <span aria-live="polite">{quantity}</span>}
+    <button key="add" ref={add} type="button" aria-label={addLabel + name} disabled={disabled} onClick={() => onChange(1)}>
+      {quantity ? <NavIcon name="plus" size={16}/> : "Add"}</button>
+  </div>;
 }
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
@@ -102,12 +101,45 @@ export function useAction<T>(
     },
   });
 }
+const paymentLabel = (status: string) =>
+  ({ SUCCEEDED: "Paid", PENDING: "Payment pending", FAILED: "Payment failed" })[status] ?? "Payment: " + titleCase(status);
+const placedAt = (value: string) =>
+  new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+
+function OrderRow({ order, actions }: { order: Order; actions: ReactNode }) {
+  return <article className="order-row">
+    <div className="order-who">
+      <strong>{order.restaurant_name}</strong>
+      <small>{short(order.id)} · {placedAt(order.created_at)}</small>
+    </div>
+    <div className="order-state">
+      <Badge status={order.status} />
+      <small>{paymentLabel(order.payment_status)}</small>
+    </div>
+    <strong className="amount">{money(order.total)}</strong>
+    <div className="row-actions">{actions}</div>
+  </article>;
+}
+function OrderTicket({ order, actions }: { order: Order; actions: ReactNode }) {
+  return <article className="ticket">
+    <div className="ticket-top"><strong>{short(order.id)}</strong><span className="amount">{money(order.total)}</span></div>
+    <small>{placedAt(order.created_at)} · {paymentLabel(order.payment_status)}</small>
+    <div className="row-actions">{actions}</div>
+  </article>;
+}
+/** Kitchen board lanes. Orders matching no lane stay in the list below it. */
+export type Lane = { title: string; empty: string; match: (order: Order) => boolean };
+
 export function OrderList({
   action,
   onSelect,
+  lanes,
+  empty = "No orders on this page.",
 }: {
   action?: (o: Order) => ReactNode;
   onSelect?: (o: Order) => void;
+  lanes?: Lane[];
+  empty?: string;
 }) {
   const { api, account } = useAuth();
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -122,37 +154,29 @@ export function OrderList({
   });
   if (result.isPending) return <Empty>Loading orders…</Empty>;
   if (result.isError) return <ErrorText error={result.error} />;
+  const { orders, next } = result.data;
+  const actions = (o: Order) => <>
+    {onSelect && <button className="secondary" onClick={() => onSelect(o)}>Open</button>}
+    {action?.(o)}
+  </>;
+  const rest = lanes ? orders.filter(o => !lanes.some(lane => lane.match(o))) : orders;
   return (
     <>
-      <div className="order-list">
-        {result.data.orders.length === 0 && (
-          <Empty>No orders on this page.</Empty>
-        )}
-        {result.data.orders.map((o) => (
-          <article className="order-row" key={o.id}>
-            <div>
-              <strong>{o.restaurant_name}</strong>
-              <small>
-                {short(o.id)} · {new Date(o.created_at).toLocaleString()}
-              </small>
-            </div>
-            <div>
-              <Badge status={o.status} />
-              <small>Payment: {titleCase(o.payment_status)}</small>
-            </div>
-            <strong className="amount">{money(o.total)}</strong>
-            <div className="row-actions">
-              {onSelect && (
-                <button className="secondary" onClick={() => onSelect(o)}>
-                  Open
-                </button>
-              )}
-              {action?.(o)}
-            </div>
-          </article>
-        ))}
-      </div>
-      <div className="pager">
+      {lanes && <div className="board">
+        {lanes.map(lane => {
+          const matching = orders.filter(lane.match);
+          return <section className="lane" key={lane.title} aria-label={lane.title}>
+            <header><h2>{lane.title}</h2><span className={"lane-count" + (matching.length ? " active" : "")}>{matching.length}</span></header>
+            {matching.length ? matching.map(o => <OrderTicket key={o.id} order={o} actions={actions(o)}/>) : <p className="lane-empty">{lane.empty}</p>}
+          </section>;
+        })}
+      </div>}
+      {(!lanes || rest.length > 0) && <section className="order-list">
+        {lanes && <h2>Other orders</h2>}
+        {rest.length === 0 && <Empty>{empty}</Empty>}
+        {rest.map(o => <OrderRow key={o.id} order={o} actions={actions(o)}/>)}
+      </section>}
+      {(cursors.length > 1 || next) && <div className="pager">
         <button
           className="secondary"
           disabled={cursors.length === 1}
@@ -163,14 +187,12 @@ export function OrderList({
         <span>Page {cursors.length}</span>
         <button
           className="secondary"
-          disabled={!result.data.next}
-          onClick={() =>
-            setCursors((previous) => [...previous, result.data.next])
-          }
+          disabled={!next}
+          onClick={() => setCursors((previous) => [...previous, next])}
         >
           Next
         </button>
-      </div>
+      </div>}
     </>
   );
 }
@@ -178,10 +200,12 @@ export function StatusAction({
   order,
   status,
   label,
+  className,
 }: {
   order: Order;
   status: string;
   label: string;
+  className?: string;
 }) {
   const { api } = useAuth();
   const mutation = useAction(() =>
@@ -190,6 +214,7 @@ export function StatusAction({
   return (
     <div>
       <button
+        className={className}
         disabled={mutation.isPending}
         onClick={() => mutation.mutate(undefined)}
       >
@@ -263,7 +288,7 @@ export function LocationForm({
               : setGeoError("Geolocation unavailable.")
           }
         >
-          Use my location
+          <NavIcon name="locate" size={17}/>Use my location
         </button>
         <button disabled={mutation.isPending}>{label}</button>
       </div>

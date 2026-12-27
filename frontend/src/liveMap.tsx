@@ -15,17 +15,14 @@ export function LiveMap({ options, locationLabel }: { options: MapOptions; locat
     return () => observer.disconnect();
   }, [options, streetMap]);
   return <div className="live-map">
-    <div className="live-map-toolbar">
-      <strong>Live delivery map</strong>
-      <button type="button" className={streetMap ? "secondary" : "primary"} aria-pressed={streetMap} onClick={() => setStreetMap(value => !value)}>
-        {streetMap ? "Hide street map" : "Show street map"}
-      </button>
-    </div>
     <canvas ref={canvas} role="img" aria-label={locationLabel} />
+    <button type="button" className="secondary map-toggle" aria-pressed={streetMap} onClick={() => setStreetMap(value => !value)}>
+      {streetMap ? "Hide street map" : "Show street map"}
+    </button>
     <div className="live-map-footer">
       <small>{status}. {locationLabel}</small>
-      {streetMap && <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>}
+      {streetMap ? <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> :
+        <small>Turning on the street map shares the approximate map area and your IP address with OpenStreetMap.</small>}
     </div>
-    {!streetMap && <small className="muted">Select Show street map for real streets and landmarks. OpenStreetMap receives the approximate map area and your IP; the coordinate preview stays available without it.</small>}
   </div>;
 }

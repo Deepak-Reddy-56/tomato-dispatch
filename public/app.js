@@ -120,7 +120,16 @@ function renderOrder(order) {
   details.append(el("span", paid ? "Paid" : "Payment pending"),
     el("strong", state === "DELIVERED" ? "Delivered" :
       Number.isFinite(snapshot?.eta_minutes) ? `ETA ${snapshot.eta_minutes} min` : "ETA pending"));
-  card.append(heading, details);
+  const reached = stages.indexOf(state);
+  const timeline = el("ol", undefined, "timeline");
+  timeline.setAttribute("aria-label", "Order progress");
+  stageLabels.forEach((label, index) => {
+    const step = el("li", undefined, index <= reached ? "done" : "");
+    if (index === reached) step.setAttribute("aria-current", "step");
+    step.append(el("span", label, "sr-only"));
+    timeline.append(step);
+  });
+  card.append(heading, timeline, details);
   if (state === "DELIVERED") card.classList.add("order-delivered");
   return card;
 }
@@ -618,6 +627,7 @@ $("where").addEventListener("click", () => ask("Where is my order?"));
 $("late").addEventListener("click", () => ask("Why is it late?"));
 function updateNavigation() {
   const target = location.hash || "#overview";
+  if (target === "#diagnostics") $("diagnostics").open = true;
   for (const link of document.querySelectorAll(".sidebar nav a")) {
     if (link.getAttribute("href") === target) link.setAttribute("aria-current", "location");
     else link.removeAttribute("aria-current");
