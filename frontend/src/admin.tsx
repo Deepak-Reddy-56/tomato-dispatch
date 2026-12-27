@@ -13,6 +13,10 @@ type Application = { id: string; display_name: string; email: string };
 
 export function Admin({ section }: { section: string }) {
   const { api } = useAuth();
+  const config = useQuery({
+    queryKey: ["admin-portal-config"],
+    queryFn: () => api<{ live_demo: boolean }>("/api/portal/config"),
+  });
   const summary = useQuery({
     queryKey: ["admin-summary"],
     queryFn: () => api<Summary>("/api/portal/admin/summary"),
@@ -52,7 +56,10 @@ export function Admin({ section }: { section: string }) {
           <button className="secondary" disabled={!applications.data?.next} onClick={() => setCursor(applications.data!.next)}>Next page</button>
         </div>}
       </Panel>}
-      {section === "overview" && <Panel title="Order distribution" subtitle="Application orders, excluding synthetic evaluation actors">
+      {section === "overview" && config.data?.live_demo && <Panel title="Live dispatch demo" subtitle="Run a synthetic delivery scenario using the live backend.">
+      <a className="demo-launch" href="/live-demo">Open live demo →</a>
+    </Panel>}
+    {section === "overview" && <Panel title="Order distribution" subtitle="Application orders, excluding synthetic evaluation actors">
         {!orders ? <Empty>Loading counts…</Empty> : !orders.length ? <Empty>No application orders yet.</Empty> :
           <div className="distribution">{orders.map(row => <div key={row.status}>
             <div className="distribution-label"><span>{titleCase(row.status)}</span><strong>{row.count}</strong></div>

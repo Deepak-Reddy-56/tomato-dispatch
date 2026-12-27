@@ -2,6 +2,8 @@
 // The regular API smoke already verifies its TLS CA independently. Browser
 // certificate bypass is restricted to this loopback test origin.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
@@ -13,10 +15,22 @@ if (process.env.CONFIRM_DEMO_UI_TEST !== "true") {
   throw new Error("Set CONFIRM_DEMO_UI_TEST=true for a disposable loopback stack.");
 }
 const base = new URL(process.env.EVAL_BASE_URL ?? "https://localhost");
-if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) || !["http:", "https:"].includes(base.protocol)
+if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) || base.protocol !== "https:"
   || base.username || base.password || base.pathname !== "/" || base.search || base.hash) {
   throw new Error("The browser smoke is restricted to a disposable loopback URL.");
 }
+if (process.env.COMPOSE_PROJECT_NAME !== "tomato-ci")
+  throw new Error("Use the disposable tomato-ci project");
+const email = "demo-admin-" + randomUUID() + "@example.test";
+const password = "Disposable-" + randomUUID();
+function adminCli(name, input) {
+  return JSON.parse(execFileSync("docker", [
+    "compose", "-f", "compose.azure.yaml", "-p", "tomato-ci", "exec", "-T",
+    "api", "node", "dist/modules/accounts/" + name + "Cli.js",
+  ], { input: JSON.stringify(input), encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] }));
+}
+adminCli("provision", { email, password, role: "admin", display_name: "Demo fixture admin" });
+const { enrollment_code: enrollmentCode } = adminCli("enrollment", { email, mode: "enroll" });
 const screenshotDir = process.env.DEMO_SCREENSHOT_DIR;
 if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
 const browser = await chromium.launch({
@@ -82,7 +96,34 @@ try {
   };
   const shot = async name => { if (screenshotDir) await page.screenshot({ path: join(screenshotDir, name), fullPage: true }); };
 
+  // A fresh browser must see login, not the demo. Exercise the real admin
+  // passkey flow rather than bypassing it with a test-only authentication hook.
   await page.goto(base.href, { waitUntil: "domcontentloaded" });
+  assert.equal(new URL(page.url()).pathname, "/app/");
+  await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+  assert.equal((await context.request.get(base.href + "demo/app.js", { maxRedirects: 0 })).status(), 401);
+  await page.goto(base.href + "live-demo");
+  assert.equal(new URL(page.url()).pathname, "/app/login");
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("Enrollment code").fill(enrollmentCode);
+  assert.equal((await context.request.get(base.href + "live-demo", { maxRedirects: 0 })).status(), 302);
+  await page.getByRole("button", { name: "Create passkey" }).click();
+  await page.waitForURL("**/app/admin", { timeout: 20000 });
+  await page.getByRole("link", { name: "Open live demo" }).click();
+  await page.waitForURL("**/live-demo");
+  for (const asset of ["app.js", "client.js", "route-map.js", "preview.png", "style.css"]) {
+    const response = await context.request.get(base.href + "demo/" + asset);
+    assert.equal(response.status(), 200);
+    assert.equal(response.headers()["cache-control"], "no-store");
+  }
   await page.getByText("API ready", { exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await page.title(), "Tomato Live — Dispatch control room");
   await page.getByRole("button", { name: "Run demo" }).waitFor();

@@ -444,3 +444,32 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
   assert.equal((await me(device.json().access_token)).statusCode, 401);
   assert.equal((await me(other.access_token)).statusCode, 200);
 });
+
+test("demo requires a current approved administrator browser session", async () => {
+  const { sessionCookie } = await import("../src/modules/accounts/sessionCookie.js");
+  const { rotateSession, revokeSession } = await import("../src/modules/accounts/sessionService.js");
+  const admin = await provisionAccount({ email: `demo-admin-${suffix}@example.test`, password, display_name: "Demo admin", role: "admin" });
+  actors.push(admin.id);
+  const customer = await provisionAccount({ email: `demo-customer-${suffix}@example.test`, password, display_name: "Demo customer", role: "customer" }, { ageConfirmed: true });
+  actors.push(customer.id);
+  // Directly create sessions here; browser CI exercises actual passkey enrollment.
+  const first = await createSession(admin);
+  const other = await createSession(customer);
+  const cookie = (token: string) => sessionCookie(token, 60).split(";")[0]!;
+  const get = (url: string, token: string) => app.inject({ method: "GET", url, headers: { cookie: cookie(token) } });
+  const demo = await get("/live-demo", first.token);
+  assert.equal(demo.statusCode, 200);
+  assert.match(demo.body, /Dispatch control room/);
+  assert.match(String(demo.headers["content-security-policy"]), /script-src 'self'/);
+  assert.equal(demo.headers["cache-control"], "no-store");
+  assert.equal((await get("/demo/app.js", first.token)).statusCode, 200);
+  assert.equal((await get("/live-demo", other.token)).statusCode, 403);
+  assert.equal((await get("/demo/app.js", other.token)).statusCode, 403);
+  const next = await rotateSession(first.token);
+  assert.equal((await get("/live-demo", first.token)).statusCode, 302);
+  assert.equal((await get("/demo/app.js", first.token)).statusCode, 401);
+  assert.equal((await get("/live-demo", next.token)).statusCode, 200);
+  await revokeSession(next.token);
+  assert.equal((await get("/live-demo", next.token)).headers.location, "/app/login");
+  assert.equal((await get("/demo/style.css", next.token)).statusCode, 401);
+});
