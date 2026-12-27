@@ -92,15 +92,17 @@ it("batches two aligned orders, rejects a divergent route and retains capacity a
   assert.equal(surge.zones[0].search_radius_km, 10);
 });
 
-it("serves the evaluation dashboard and policy as same-origin assets", async () => {
+it("keeps the evaluator policy available without exposing the administrator demo", async () => {
   const home = await app.inject({ method: "GET", url: "/" });
-  assert.equal(home.statusCode, 200);
-  assert.match(home.body, /Dispatch control room/);
-  assert.match(home.headers["content-security-policy"] as string, /script-src 'self'/);
+  assert.equal(home.statusCode, 302);
+  assert.equal(home.headers.location, "/app/");
+  const demo = await app.inject({ method: "GET", url: "/live-demo" });
+  assert.equal(demo.statusCode, 302);
+  assert.equal(demo.headers.location, "/app/login");
   for (const url of ["/demo/app.js", "/demo/style.css"]) {
-    const asset = await app.inject({ method: "GET", url });
-    assert.equal(asset.statusCode, 200);
-    assert.ok(asset.body.length > 100);
+    const asset = await app.inject({ method: "GET", url, headers: auth(actors.riders[0]) });
+    assert.equal(asset.statusCode, 401);
+    assert.equal(asset.headers["cache-control"], "no-store");
   }
   const policy = await app.inject({ method: "GET", url: "/api/eval/dispatch-policy" });
   assert.equal(policy.statusCode, 200);

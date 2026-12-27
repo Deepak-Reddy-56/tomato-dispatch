@@ -96,6 +96,7 @@ export async function registerPortalRoutes(app: FastifyInstance) {
     "/api/portal/config",
     { schema: { tags: ["Application"] } },
     async () => ({
+      live_demo: env.ENABLE_EVAL_HOOKS,
       mock_payments:
         env.ENABLE_EVAL_HOOKS && env.DEPLOYMENT_PROFILE === "evaluation",
     }),

@@ -74,3 +74,5 @@ a file or adding it to the ignore list does not invalidate exposed credentials
 or erase Git history. Review backups, access controls, incident response,
 external identity provisioning, real payment settlement/refunds, observability
 and high availability before serving actual users.
+
+The browser demo at `/live-demo` and all of its allowlisted `/demo/*` assets require the current, unexpired session cookie belonging to an approved administrator. The cookie is validated against its stored hash without rotating it, and no demo response may be cached. A consumed or revoked session cannot load the demo. The challenge-mandated evaluation actor API and public mock signing value remain deliberately independent; granting access to the synthetic evaluator APIs does not grant an administrator application session.

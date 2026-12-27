@@ -153,7 +153,7 @@ sequenceDiagram
 | Tracking hub / service | Authorized snapshot, ETA, streaming fanout and reconnect | Committed SQL state + fresh Redis; Pub/Sub is an invalidation only |
 | Accounts / portal | Registration, sessions, role-scoped workspace and handoff | PostgreSQL credentials, sessions, approvals, handoffs; Redis limits/challenges |
 | Support / assistant | Select allowlisted read-only tool; server-owned queries and factual output | Authorized snapshot/aggregates and public catalog only |
-| Evaluation / demo | Seed credential-free test actors and exercise real API | Isolated synthetic database; recorded route replay in browser |
+| Evaluation / demo | Credential-free evaluator actor hook; administrator-only browser control room | Isolated synthetic database; recorded route replay in browser |
 
 ### Order creation and payment invariants
 
@@ -369,6 +369,7 @@ limitations are explicitly recorded in [docs/benchmark.md](docs/benchmark.md).
 - Raw image upload is encapsulated in a Fastify plugin with a 2 MiB body limit, active application session and owner predicate before decoding, two concurrent sharp/libvips conversions per API process, capped pixel count/output, metadata stripping and rate limiting. Parameterized owner-scoped writes repeat the ownership check. Public reads require an approved restaurant and active menu item plus the current revision. API responses remain no-store, so removed images do not remain cacheable.
 - PostgreSQL is a pragmatic durable store for this small evaluation deployment, with existing backup/restore coverage. At larger catalog scale, migrate image bytes to private object storage with CDN delivery, upload quotas and lifecycle policies; keep ownership and version metadata in PostgreSQL. This avoids mixing large binary data with the dispatch hot path.
 - Customer receipts use a separate owner-scoped paid-order SQL read model with immutable sale line snapshots. The mandatory evaluator order/menu shapes and dispatch transaction semantics remain unchanged.
+- The root redirects to the role app; `/live-demo` and its allowlisted assets require the current approved administrator refresh session (read-only lookup, no token rotation or session ID in the URL). Demo responses are not cached; evaluator APIs remain independent and public hooks are enabled only in evaluation mode. No database migration is needed for this route change.
 - The React portal uses one mounted role workspace across task routes. Rider GPS lifetime is tied to the role session, not individual routes; customer cart remains in memory during navigation. Route refresh uses the existing same-origin SPA asset allowlist. Only static same-origin CSS and images are loaded.
 
 ## Grounded application assistants

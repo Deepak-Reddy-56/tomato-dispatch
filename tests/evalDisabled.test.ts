@@ -29,8 +29,14 @@ it("does not register the evaluation actor hook when disabled", async () => {
   assert.equal(response.statusCode, 404);
 });
 
+it("keeps the application as the root entry point", async () => {
+  const root = await app.inject({ method: "GET", url: "/" });
+  assert.equal(root.statusCode, 302);
+  assert.equal(root.headers.location, "/app/");
+});
+
 it("does not expose demo assets or dispatch pressure when evaluation is disabled", async () => {
-  for (const url of ["/", "/demo/style.css", "/demo/app.js", "/demo/client.js", "/demo/route-map.js", "/demo/icon.png", "/demo/preview.png", "/api/eval/dispatch-policy"]) {
+  for (const url of ["/live-demo", "/live-demo/", "/demo/style.css", "/demo/app.js", "/demo/client.js", "/demo/route-map.js", "/demo/icon.png", "/demo/preview.png", "/api/eval/dispatch-policy"]) {
     const response = await app.inject({ method: "GET", url });
     assert.equal(response.statusCode, 404);
   }

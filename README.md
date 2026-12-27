@@ -11,8 +11,8 @@ assignment, capacity-safe concurrency, signed payments and customer live trackin
 
 | Start here | Link |
 | --- | --- |
-| Public walkthrough (no account required) | [Dispatch control room](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/) |
-| Role-based customer, restaurant, rider and admin app | [Tomato application](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/app/) |
+| Public entry point (role-based sign-in and registration) | [Tomato application](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/) |
+| Administrator walkthrough (password + passkey) | [Live dispatch demo](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/live-demo) |
 | API reference | [Swagger UI](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/docs) · [OpenAPI JSON](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/docs/json) · [Contract and examples](docs/api-contract.md) |
 | Service checks | [Liveness](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/health) · [Readiness](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/ready) |
 | Engineering review | [ARCHITECTURE.md](ARCHITECTURE.md) · [Benchmark evidence](docs/benchmark.md) · [Submission checks](docs/submission-checklist.md) |
@@ -173,15 +173,14 @@ see [API contract](docs/api-contract.md). App-specific APIs are listed in
 ## 5. Test logins and workflows
 
 **No shared or real passwords are published in Git.** Evaluators can immediately
-obtain disposable role JWTs with `POST /api/eval/actors` or run the public control
-room without signing in. The app uses separate, credential-backed accounts:
+obtain disposable role JWTs with `POST /api/eval/actors`, without an app account. The browser control room requires an authenticated administrator. The app uses separate, credential-backed accounts:
 
 | Role | How to test the app | Workflow |
 | --- | --- | --- |
 | Customer | Create an account → Order food; use disposable email/password; attest 18+ | Browse approved restaurants, order and mock-pay, track assigned rider on street map (opt-in), confirm receipt, print paid bill, ask support/deals |
 | Restaurant | Create an account → Restaurant; disposable credentials; wait for admin approval | Set pickup location, add menu and WebP photos, mark availability, accept paid orders, mark READY, discounts, own sales analytics and AI |
 | Rider | Create an account → Deliver food; disposable credentials; attest 18+ | Set personal capacity (1–10; default 2), enable GPS (every 5s), accept/decline offers, pickups, route and delivery request |
-| Admin | Operator provisions privately and enrolls a passkey | Approve restaurant applicants, inspect application summaries/orders; password **and** passkey required |
+| Admin | Operator provisions privately and enrolls a passkey | Approve restaurant applicants, inspect application summaries/orders and open Live dispatch demo; password **and** passkey required |
 
 Use separate browser profiles/incognito contexts for each role. To test admin
 or approve a restaurant, follow the [private local or VM provisioning instructions](docs/application.md#start-and-provision);
@@ -192,7 +191,7 @@ This **does not change** the evaluator contract.
 
 ### Walkthrough (recommended)
 
-1. Open the [control room](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/).
+1. Sign in as a provisioned administrator with your passkey, then open **Live dispatch demo** from the admin overview (or visit [`/live-demo`](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/live-demo)).
    Select **6 orders · 3 riders · 3 zones**, then **Run demo**.
 2. Observe Pay & prepare → Accept offers → Drive route. The real backend
    processes synthetic orders and signed payments. Switch from All zones to a

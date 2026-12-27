@@ -41,9 +41,9 @@ TanStack module directive warnings, not a compilation failure. The newly added
 datastore/OpenAPI contract test requires the migrated disposable CI database.
 Recheck both workflows on the latest reviewed commit before merging/submitting.
 
-## Live Azure acceptance (27 Dec 2026)
+## Historical live Azure acceptance (27 Dec 2026, before admin-only demo routing)
 
-Opened the public [control room](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/),
+At the time, the control room was publicly served at the root URL. Opened the root,
 [`/app/`](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/app/),
 [`/docs`](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/docs) and
 [`/ready`](https://tomato-dispatch.indiasouthcentral.cloudapp.azure.com/ready)
@@ -77,7 +77,7 @@ synthetic orders remain in the disposable database.
 | --- | --- |
 | Public repo | Verified via GitHub metadata: public, main branch. Earliest returned commit dates to 22 Dec 2026 (UTC); owner must compare actual repository creation timestamp to the official brief unlock time, which was not provided. |
 | No secrets in repo/history | Targeted 55 available commit-diff and tracked-source scan found no matching real credential or sensitive file; ignored paths clean. Required mock webhook value is public by design. Review [security scope](security.md); run a dedicated full-clone history scanner before submitting, revoke any exposed credentials. |
-| Public live link works incognito | Unauthenticated public entry points and live demo verified from new normal browser tabs; a true private/incognito context wasn't independently verified. Open root and /docs in a private window after final deployment. |
+| Public live link works incognito | Historical public entry points were verified from new normal browser tabs; a true private/incognito context was not independently verified. After final deployment, confirm root opens the app, /docs remains public, /live-demo redirects anonymous users to login, signed-in non-admins receive 403, and an administrator can open the demo. |
 | README setup, .env.example, test logins, features, AI usage | Complete. Disposable role JWTs are self-service; app signup/provision instructions instead of shared credentials or admin secrets. If submission form explicitly requests test credentials, supply isolated non-admin credentials privately; admin passkey setup is operator-led. |
 | ARCHITECTURE diagram/data model/trade-offs | Complete, with state, order lifecycle, concurrency and assistant diagrams plus migration/release safety. |
 | Required names exact | Verified on deployed Swagger schema and source; new regression guard in submission PR. |

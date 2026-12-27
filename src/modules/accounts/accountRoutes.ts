@@ -19,19 +19,8 @@ import {
 import { createSession, revokeSession, revokeAllSessions, rotateSession, requireApplicationSession, type Session } from "./sessionService.js";
 import { beginPasskey, beginEnrollment, finishPasskey, ticketSchema } from "./passkeyService.js";
 
-const cookieName =
-  env.NODE_ENV === "production" ? "__Host-tomato_session" : "tomato_session";
-const cookie = (token: string, seconds: number) =>
-  `${cookieName}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${env.NODE_ENV === "production" ? "; Secure" : ""}`;
-function readSession(request: FastifyRequest): string | undefined {
-  const matches = (request.headers.cookie ?? "")
-    .split(";")
-    .map((part) => part.trim())
-    .filter((part) => part.startsWith(cookieName + "="));
-  if (matches.length !== 1) return;
-  const value = matches[0].slice(cookieName.length + 1);
-  return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
-}
+import { sessionCookie, readSessionCookie } from "./sessionCookie.js";
+
 async function sameOrigin(request: FastifyRequest) {
   // Explicit trusted public origin; never rely on forwarded host supplied by
   // a client. All cookie mutations are POST with an exact Origin.
@@ -61,7 +50,7 @@ function issue(
   reply: FastifyReply,
   { account, token, seconds, sid }: Session,
 ) {
-  reply.header("Set-Cookie", cookie(token, seconds));
+  reply.header("Set-Cookie", sessionCookie(token, seconds));
   return {
     account,
     access_token: app.jwt.sign(
@@ -136,7 +125,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
       bodyLimit: 1024,
     },
     async (request, reply) => {
-      const token = readSession(request);
+      const token = readSessionCookie(request);
       if (!token) throw Errors.unauthorized("Session expired; please sign in");
       const result = await rotateSession(token);
       return issue(app, reply, result);
@@ -146,15 +135,15 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     "/api/auth/logout",
     { preHandler: sameOrigin, schema: tag },
     async (request, reply) => {
-      const token = readSession(request);
+      const token = readSessionCookie(request);
       if (token) await revokeSession(token);
-      return reply.header("Set-Cookie", cookie("", 0)).code(204).send();
+      return reply.header("Set-Cookie", sessionCookie("", 0)).code(204).send();
     },
   );
   app.post("/api/auth/logout-all", { preHandler: [sameOrigin, app.authenticate], schema: bearer }, async (request, reply) => {
     requireApplicationSession(request.user);
     await revokeAllSessions(request.user.sub);
-    return reply.header("Set-Cookie", cookie("", 0)).code(204).send();
+    return reply.header("Set-Cookie", sessionCookie("", 0)).code(204).send();
   });
   app.get(
     "/api/auth/me",

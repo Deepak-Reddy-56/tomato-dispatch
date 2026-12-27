@@ -67,6 +67,20 @@ export async function revokeSession(token: string): Promise<void> {
   });
 }
 
+// Read-only authentication for browser document/asset navigation. Only the
+// current refresh token is valid; consumed rotation history never grants access.
+// Do not rotate here: parallel browser asset requests share the same cookie.
+export async function roleForSessionToken(token: string): Promise<Account["role"] | undefined> {
+  const { rows: [account] } = await pool.query<{ role: Account["role"] }>(
+    `SELECT a.role FROM account_sessions s
+      JOIN actors a ON a.id=s.actor_id
+      JOIN account_credentials c ON c.actor_id=s.actor_id
+      WHERE s.token_hash=$1 AND c.approval_status='approved' AND s.expires_at>clock_timestamp()`,
+    [digest(token)],
+  );
+  return account?.role;
+}
+
 export async function sessionIsActive(user: AuthUser): Promise<boolean> {
   // Evaluation JWTs have no session ID and retain their original contract.
   if (!user.sid) return true;

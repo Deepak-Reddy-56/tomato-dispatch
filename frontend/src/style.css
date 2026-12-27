@@ -447,3 +447,5 @@ html { scroll-behavior: smooth; }
 .live-map > small { display: block; padding: 0 14px 12px; }
 .capacity-form { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-block: 12px; }
 .capacity-form select { max-width: 120px; }
+
+.demo-launch { display: inline-flex; align-items: center; min-height: 42px; color: var(--tomato-dark); font-weight: 650; text-decoration: underline; text-underline-offset: 4px; }

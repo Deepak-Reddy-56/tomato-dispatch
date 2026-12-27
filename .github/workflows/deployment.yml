@@ -55,17 +55,16 @@ jobs:
           grep -qi '^x-content-type-options: nosniff' /tmp/tomato-headers.txt
           grep -qi '^strict-transport-security: max-age=31536000' /tmp/tomato-headers.txt
           NODE_EXTRA_CA_CERTS=/tmp/tomato-ca.crt npm run smoke:eval
-          curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/" | grep -q "Dispatch control room"
-          curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/demo/app.js" > /tmp/tomato-demo.js
-          node --check /tmp/tomato-demo.js
-          for asset in client.js route-map.js; do
-            curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/demo/$asset" > "/tmp/$asset"
-            node --check "/tmp/$asset"
+          curl --cacert /tmp/tomato-ca.crt --fail --silent -D /tmp/tomato-root.txt -o /dev/null "$EVAL_BASE_URL/"
+          grep -qi '^location: /app/' /tmp/tomato-root.txt
+          curl --cacert /tmp/tomato-ca.crt --fail --silent -D /tmp/tomato-demo.txt -o /dev/null "$EVAL_BASE_URL/live-demo"
+          grep -qi '^location: /app/login' /tmp/tomato-demo.txt
+          for asset in app.js client.js route-map.js style.css preview.png; do
+            test "$(curl --cacert /tmp/tomato-ca.crt --silent -o /dev/null -w '%{http_code}' "$EVAL_BASE_URL/demo/$asset")" = 401
           done
-          curl --cacert /tmp/tomato-ca.crt --fail --silent "$EVAL_BASE_URL/demo/preview.png" -o /tmp/tomato-preview.png
-          curl --cacert /tmp/tomato-ca.crt --fail --silent --compressed -H 'Accept-Encoding: gzip' \
-            -D /tmp/tomato-encoding.txt -o /dev/null "$EVAL_BASE_URL/demo/style.css"
-          grep -qi '^content-encoding: gzip' /tmp/tomato-encoding.txt
+          for asset in public/app.js public/client.js public/route-map.js; do
+            node --check "$asset"
+          done
       - name: Install development browser test dependencies
         run: |
           npm ci
@@ -73,6 +72,7 @@ jobs:
       - name: Exercise dashboard in a real browser
         env:
           CONFIRM_DEMO_UI_TEST: "true"
+          COMPOSE_PROJECT_NAME: tomato-ci
         run: npm run test:demo-ui
       - name: Exercise signed-in journeys across all four application roles
         env:
