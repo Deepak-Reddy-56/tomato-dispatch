@@ -100,7 +100,20 @@ console.log(`Checking ${base.origin} (cold-start allowance: 90 seconds)`);
 await request("/health", { timeoutMs: 90_000 });
 await request("/ready");
 const openapi = await request("/docs/json");
-assert.ok(openapi.paths["/api/orders/{id}/track"], "Tracking route missing from OpenAPI");
+for (const [method, path] of [
+  ["post", "/api/orders"],
+  ["post", "/api/orders/{id}/status"],
+  ["get", "/api/orders/{id}"],
+  ["get", "/api/orders/{id}/track"],
+  ["post", "/api/riders/{id}/location"],
+  ["get", "/api/riders/{id}/offers"],
+  ["post", "/api/riders/{id}/offers/{offerId}/accept"],
+  ["post", "/api/eval/actors"],
+  ["post", "/api/payments/webhook"],
+  ["post", "/api/support/ask"],
+]) {
+  assert.ok(openapi.paths[path]?.[method], `${method.toUpperCase()} ${path} missing from OpenAPI`);
+}
 
 const { riders: [rider], restaurants: [restaurant], customers: [customer, stranger] } =
   await request("/api/eval/actors", {

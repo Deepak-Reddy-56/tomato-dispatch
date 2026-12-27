@@ -148,8 +148,7 @@ until the existing signed webhook receives an authorized event.
 
 Application lists use authenticated role-scoped keyset queries and exclude
 credential-free evaluator actors. Dispatch separates application and credential-free evaluation riders for new offers and acceptance. The evaluator and real application must still not share a database outside a disposable demo. The admin summary is
-application-wide counts, not measured fleet telemetry. The map displays textual
-coordinates and route stops; no commercial map/route provider has been added.
+application-wide counts, not measured fleet telemetry. Customer tracking and rider route views share optional attributed OpenStreetMap tiles and a geographic preview. The map does not calculate travel routes or claim commercial routing/traffic.
 Mobile GPS requires HTTPS, browser permission and foreground activity; background
 browser suspension is why the existing offline TTL remains necessary.
 The application uses INR (₹) with Indian digit grouping and two decimal places. Existing API fields such as price_cents, total_cents and total retain their integer representation and names for compatibility: in the INR application these are paise. Quantities remain item counts, independent of monetary values.
@@ -220,7 +219,7 @@ Cookie-mutation endpoints require the same Origin.
 
 Other actions use existing API contracts and ownership. No frontend signing
 secret is needed by the new app. For the mandatory external evaluation contract,
-see the main README. New account unit/integration tests and a disposable
+see [API contract](api-contract.md). New account unit/integration tests and a disposable
 Compose Playwright test exercise signup, login, rotation, logout, role
 restrictions, approval race, password reveal, all four views, mock checkout and actual dispatch/delivery.
 
@@ -250,8 +249,8 @@ Application GPS pings optionally include `accuracy_m` and `fix_age_ms`.
 The server uses a short-lived Redis key for handoff evidence, separate from
 the normal 60-second online TTL. Missing, inaccurate or stale proof fails
 closed. The customer UI uses human-readable ETA text instead of internal
-reason codes or coordinate strings. The authenticated tracking API retains
-rider position for future map rendering; proof metadata is never returned
+reason codes or coordinate strings. The authenticated tracking API supplies
+actual rider position for the live map; proof metadata is never returned
 to the customer. Requests expire if the customer does not respond; the rider
 can retry inside the perimeter. Dispute/assisted handoff and authenticated
 native-device location attestation are not implemented. Browser GPS is
@@ -263,8 +262,8 @@ plus customer consent, not cryptographic proof of physical delivery.
 This is an evaluation-quality application foundation, not a claim of production
 identity assurance. Before real deployment: email verification, password change
 and recovery, customer/partner MFA, multi-passkey self-service recovery, account disabling,
-security-event audit/alerting, automatic session expiry housekeeping, privacy/retention controls, commercial checkout, road maps,
-and background-capable rider application. External AI activation remains deferred.
+security-event audit/alerting, automatic session expiry housekeeping, privacy/retention controls, commercial checkout, contracted routing/tile infrastructure,
+and background-capable rider application. External AI is optional and operator-configured.
 
 A stolen live bearer token can still be used until expiry or revocation; TLS, HttpOnly cookies, in-memory JWTs and replay detection reduce risk, not eliminate it. Email ownership and actual age are not verified; duplicate registration can disclose account existence. No password change or email reset provider is configured.
 
@@ -276,7 +275,7 @@ Restaurant approval is manual evaluation onboarding, not business-license verifi
 
 The role workspace at `/app/{role}` remains the default sign-in destination. The dock links to separate pages, with browser back/forward and reload supported. Customer pages: Explore, Deals, Menu (restaurant query parameter), Cart, Your orders, Support and paid Receipt. Restaurant pages: kitchen orders, menu, promotions, sales analytics and pickup location; rider pages: current shift, offers, planned route and deliveries; admin pages: overview, applications and orders. GPS sharing stays active when the rider navigates inside their workspace. A page reload intentionally resets in-memory cart/GPS state; no access tokens or cart contents are written to browser storage.
 
-Restaurants can upload, replace or remove their own dish photos in Menu. JPEG/PNG/WebP uploads up to 2 MiB and 12 megapixels are decoded server-side and re-encoded as WebP, longest edge ≤1024 px and maximum stored size 300 KiB. EXIF is stripped, orientation normalized and animation/SVG rejected. Conversion is limited to two concurrent operations per API process, with per-restaurant rate limiting. Only approved, active catalog items have public versioned photo URLs. Missing photos display an honest placeholder. No third-party image calls, URLs or filesystem uploads. The photo lives in PostgreSQL and is included in existing backups; no new Azure service or credential is needed.
+Restaurants can upload, replace or remove their own dish photos in Menu. JPEG/PNG/WebP uploads up to 2 MiB and 12 megapixels are decoded server-side and re-encoded as WebP, longest edge ≤1024 px and maximum stored size 300 KiB. EXIF is stripped, orientation normalized and animation/SVG rejected. Conversion is limited to two concurrent operations per API process, with per-restaurant rate limiting. Only approved, active catalog items have public versioned photo URLs. Missing photos display an honest placeholder. No third-party image upload service or filesystem storage. The photo lives in PostgreSQL and is included in existing backups; no new Azure service or credential is needed.
 
 The receipt page is available for a customer's own paid orders only. It uses immutable line item snapshots and the stored order total, including known discount savings; no invented tax, fee or receipt data. The browser Print / save PDF action prints just the receipt. Older orders without promotion snapshots omit unknown savings. The receipt is a payment record for the mock evaluation checkout, not a tax invoice.
 
@@ -284,7 +283,7 @@ The receipt page is available for a customer's own paid orders only. It uses imm
 
 Customers open the floating Ask Tomato button to ask about deals, dish names and item budgets, or select their own order from Your orders or Support for live status and delay support. The answer returns a small current catalog result set, not invented recommendations or a full shopping cart. Restaurants open the same lightweight chat button for actual charts, top items by units or revenue, ordering hours and discount price scenarios. The existing Sales analytics page remains available. The chat is minimized by default, closes on task navigation, and retains its latest response only in the current signed-in workspace. All sale figures exclude unpaid, undelivered and evaluator orders. The exact period includes the partial current day (IST). Proposed discounts must be reviewed and published manually in Promotions.
 
-Only the authenticated application role can use its own assistant. Strict request schemas reject extra fields, including attempted tenant overrides. The optional model sees an allowlisted task-word projection (not the original free-form question or any retrieved records), chooses an enumerated tool without parameters, and never authors factual business responses. All values and scopes are server-selected, validated and read via parameterized queries. Obvious malicious requests receive a refusal; unknown provider tools, nonempty arguments, invalid responses and quota/deadline failures fall back to local mode. No stored conversation history or autonomous writes. Users should not enter sensitive information. Provider credentials are private, never included in the client bundle. See the [README](../README.md#activate-the-optional-open-weight-model) for activation and limits. Unit tests exercise malicious provider replies; integration tests exercise tenant separation, invalid fields, order ownership, availability, price and discount evidence; the browser smoke checks both role views. Live inference must be verified separately with the configured provider.
+Only the authenticated application role can use its own assistant. Strict request schemas reject extra fields, including attempted tenant overrides. The optional model sees an allowlisted task-word projection (not the original free-form question or any retrieved records), chooses an enumerated tool without parameters, and never authors factual business responses. All values and scopes are server-selected, validated and read via parameterized queries. Obvious malicious requests receive a refusal; unknown provider tools, nonempty arguments, invalid responses and quota/deadline failures fall back to local mode. No stored conversation history or autonomous writes. Users should not enter sensitive information. Provider credentials are private, never included in the client bundle. See [model configuration](ai-provider.md) for activation and limits. Unit tests exercise malicious provider replies; integration tests exercise tenant separation, invalid fields, order ownership, availability, price and discount evidence; the browser smoke checks both role views. Live inference must be verified separately with the configured provider.
 
 ### Rider shift and live map
 On **Shift**, set your carrying limit from 1 to 10 orders. It persists until changed; no midnight reset can silently strand an active delivery. A reduction below the number of assigned orders plus pending offers is rejected. Only your authenticated rider account can read or change this limit. The app displays accepted and reserved loads separately.

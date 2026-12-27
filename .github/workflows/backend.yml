@@ -52,6 +52,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run migrate
+      - name: Reapply migrations (no-op on a managed database)
+        run: npm run migrate
       - run: npm test
       - run: npm run simulate
         env:
