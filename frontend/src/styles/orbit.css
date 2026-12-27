@@ -1,0 +1,50 @@
+/* Menu carousel. Every row of the copy has a fixed height, so the buttons never move. */
+.orbit { --tint: #f2b8a8; position: relative; height: clamp(480px, 46vw, 620px); overflow: clip; container-type: size; border-radius: 20px; background: var(--sage); }
+.orbit[data-tint="1"] { --tint: #f3c886; }
+.orbit[data-tint="2"] { --tint: #a9cda0; }
+.orbit[data-tint="3"] { --tint: #eba08e; }
+.orbit[data-tint="4"] { --tint: #d9cf8b; }
+/* A 960 x 520 design, scaled by the unit --u to fit the stage. */
+.orbit-canvas { --u: min(100cqw / 960, 100cqh / 560, 1.5px); position: absolute; top: 50%; left: 50%; width: calc(960 * var(--u)); height: calc(520 * var(--u)); transform: translate(-50%, -50%); }
+.orbit-band { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.orbit-band path { fill: var(--tint); opacity: .5; transition: fill 900ms ease; }
+.orbit-plates { position: absolute; left: calc(110 * var(--u)); top: calc(36 * var(--u)); width: calc(310 * var(--u)); aspect-ratio: 1; touch-action: pan-y; }
+.orbit-plate { position: absolute; inset: 0; visibility: hidden; transform-origin: 56% -157%; }
+.orbit-plate.is-current { visibility: visible; }
+.orbit-plate .menu-photo { width: 100%; height: 100%; border-radius: 50%; box-shadow: 0 16px 34px #263c3240; }
+.orbit-plate img { user-select: none; -webkit-user-drag: none; }
+.orbit-copy { position: absolute; left: calc(488 * var(--u)); top: calc(52 * var(--u)); width: calc(430 * var(--u)); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.orbit-title { width: 100%; height: calc(132 * var(--u)); display: flex; align-items: end; font-size: calc(58 * var(--u)); line-height: 1.04; color: var(--forest); text-transform: uppercase; }
+.orbit-title > div { width: 100%; }
+.orbit-light, .orbit-heavy { display: block; overflow: hidden; padding-bottom: .04em; white-space: nowrap; text-overflow: ellipsis; }
+.orbit-light { font-weight: 300; letter-spacing: -.02em; }
+.orbit-heavy { font-weight: 800; letter-spacing: -.03em; }
+.orbit-price { height: 68px; display: grid; align-content: center; gap: 2px; }
+.orbit-price .menu-price { flex-wrap: nowrap; font-size: 1.25rem; }
+.orbit-price small { color: var(--green); font-size: .88rem; font-weight: 620; }
+.orbit-actions { display: flex; align-items: center; gap: 20px; }
+.orbit-actions > button { min-width: 132px; min-height: 50px; }
+.orbit-actions .carousel-controls span { min-width: 4ch; text-align: center; }
+.orbit-note { height: 30px; display: flex; align-items: end; color: var(--green); font-size: .88rem; font-weight: 620; }
+.orbit-thumbs { position: absolute; left: calc(110 * var(--u)); right: calc(24 * var(--u)); bottom: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.orbit-thumbs::-webkit-scrollbar { display: none; }
+.orbit-thumbs button { flex: 0 0 112px; min-height: 0; height: 118px; display: flex; flex-direction: column; align-items: center; justify-content: start; gap: 7px; padding: 10px 8px 6px; border: 0; border-radius: var(--r-surface); background: transparent; color: var(--ink); font-size: .78rem; font-weight: 560; line-height: 1.25; white-space: normal; }
+.orbit-thumbs button[aria-current] { background: var(--panel); }
+.orbit-thumbs button:focus-visible { outline-offset: -3px; }
+.orbit-thumbs img { width: 56px; height: 56px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
+.orbit-thumbs span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+@media (hover: hover) {
+  .orbit-thumbs button:hover:not([aria-current]) { background: #fffdf980; }
+}
+@media (max-width: 820px) {
+  .orbit { --plate: min(62vw, 340px); height: calc(var(--plate) + 266px); border-radius: 16px; }
+  .orbit-canvas { inset: 0; width: auto; height: auto; transform: none; display: flex; flex-direction: column; align-items: center; padding: 22px 18px 0; }
+  .orbit-band { inset: calc(var(--plate) * -.12) auto auto 50%; width: calc(var(--plate) * 3.1); height: auto; margin-left: calc(var(--plate) * -.92); }
+  .orbit-plates { position: relative; left: auto; top: auto; flex-shrink: 0; width: var(--plate); }
+  .orbit-copy { position: relative; left: auto; top: auto; width: 100%; max-width: 420px; justify-items: center; text-align: center; }
+  .orbit-title { height: 92px; font-size: min(2.35rem, 10.4cqw); }
+  .orbit-price { height: 60px; justify-items: center; }
+  .orbit-actions { width: 100%; justify-content: space-between; gap: 10px; }
+  .orbit-thumbs { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .orbit-band path { transition: none; } }

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { request, type MfaChallenge } from "./api";
 import { useAuth } from "./auth";
 import { Brand, ErrorText } from "./components";
+import { NavIcon } from "./navigation";
 
 const registrationRoles = [
   { id: "customer", label: "Order food", detail: "Discover kitchens and track delivery" },
@@ -24,7 +25,7 @@ function PasswordField({ register }: { register: boolean }) {
       <button className="password-toggle" type="button"
         aria-label={visible ? "Hide password" : "Show password"}
         onClick={() => setVisible(value => !value)}>
-        <span className={"eye " + (visible ? "eye-visible" : "")} aria-hidden="true" />
+        <NavIcon name={visible ? "eye-off" : "eye"} size={20}/>
       </button>
     </span>
   </label>;
@@ -84,10 +85,10 @@ export function Login() {
     <section className="login-art">
       <Brand />
       <div className="login-art-copy">
-        <h1>Good food.<br />Good company.</h1>
-        <p>From your favourite kitchen to your doorstep, with every delivery in sight.</p>
+        <p className="login-tagline">Good food,<br />on its way.</p>
+        <p>Order from local kitchens and follow the rider to your door.</p>
       </div>
-      <div className="login-art-bottom"><span>Fresh from the kitchen.</span><span>Delivered with care.</span></div>
+      <div className="login-photo" aria-hidden="true" />
     </section>
     <section className="login-content">
       <div className="login-form">
@@ -124,7 +125,7 @@ export function Login() {
               {role === "restaurant" && <p className="muted small">An administrator must approve your application before you can sign in.</p>}
             </>}
             <ErrorText error={error ?? initialError} />
-            <button className="primary" disabled={busy}>{busy ? "Please wait…" : register ? role === "restaurant" ? "Submit application" : "Create " + role + " account" : "Sign in"}</button>
+            <button className="primary" disabled={busy} aria-busy={busy}>{busy ? "Please wait…" : register ? role === "restaurant" ? "Submit application" : "Create " + role + " account" : "Sign in"}</button>
           </form>
           <div className="signup-footer">
             {register ? <><span>Already have an account?</span> <button className="link" disabled={busy} onClick={reset}>Sign in</button></> :

@@ -1,0 +1,43 @@
+.receipt-page { display: grid; gap: 24px; width: 100%; max-width: 640px; margin-inline: auto; }
+.receipt-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.receipt-machine { width: 100%; max-width: 430px; margin-inline: auto; }
+.printer-slot { position: relative; z-index: 1; height: 58px; border-radius: 18px 18px 10px 10px; background: var(--forest); box-shadow: 0 8px 18px #263c3233; }
+.printer-slot::before { content: ""; position: absolute; top: 15px; right: 20px; width: 8px; height: 8px; border-radius: 50%; background: #8fd6a8; }
+.printer-slot::after { content: ""; position: absolute; inset: auto 5% 10px; height: 8px; border-radius: 4px; background: #10271d; }
+/* The feed clips the paper so it appears to leave the slot. */
+.receipt-feed { overflow: hidden; margin-top: -14px; padding: 0 18px 30px; position: relative; z-index: 2; }
+.receipt-paper {
+  --tooth: 12px; position: relative; padding: 28px 24px 34px; background: var(--panel); color: var(--ink);
+  filter: drop-shadow(0 8px 10px #29272126); animation: receipt-print 1150ms both;
+}
+.receipt-paper::after { content: ""; position: absolute; inset: 100% 0 auto; height: 7px; background: linear-gradient(135deg, var(--panel) 6px, #0000 0) 0 0 / var(--tooth) 7px repeat-x, linear-gradient(225deg, var(--panel) 6px, #0000 0) 0 0 / var(--tooth) 7px repeat-x; }
+/* Short feeds with pauses, like a thermal printer. */
+@keyframes receipt-print {
+  0% { transform: translateY(-102%); animation-timing-function: linear; }
+  22% { transform: translateY(-74%); }
+  28% { transform: translateY(-74%); animation-timing-function: linear; }
+  52% { transform: translateY(-40%); }
+  58% { transform: translateY(-40%); animation-timing-function: var(--ease-out); }
+  100% { transform: translateY(0); }
+}
+.receipt-paper header { display: grid; gap: 4px; padding-bottom: 18px; border-bottom: 1px dashed var(--border-strong); text-align: center; }
+.receipt-logo { color: var(--tomato); font-size: 2.1rem; font-weight: 800; letter-spacing: -.05em; line-height: 1.1; }
+.receipt-paper h1 { font-size: 1.15rem; letter-spacing: -.01em; }
+.receipt-meta { display: grid; gap: 7px; margin: 16px 0; font-size: .84rem; }
+.receipt-meta div, .receipt-items > div, .receipt-total { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.receipt-meta dt { color: var(--muted); }
+.receipt-meta dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.receipt-items { display: grid; gap: 13px; padding-block: 16px; border-block: 1px dashed var(--border-strong); }
+.receipt-items span { min-width: 0; overflow-wrap: anywhere; }
+.receipt-items small { display: block; color: var(--muted); }
+.receipt-paper strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.receipt-total { margin-top: 14px; font-size: .9rem; }
+.paid-total { font-size: 1.35rem; font-weight: 720; }
+.receipt-paper footer { margin-top: 20px; color: var(--muted); font-size: .74rem; text-align: center; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .receipt-feed { padding-inline: 10px; } .receipt-paper { padding-inline: 16px; } }
+@media print {
+  .receipt-controls, .printer-slot, .receipt-paper::after { display: none; }
+  .main, .receipt-page, .receipt-machine { display: block; max-width: none; padding: 0; margin: 0; }
+  .receipt-feed { overflow: visible; margin: 0; padding: 0; }
+  .receipt-paper { max-width: 420px; margin-inline: auto; animation: none; transform: none; filter: none; }
+}

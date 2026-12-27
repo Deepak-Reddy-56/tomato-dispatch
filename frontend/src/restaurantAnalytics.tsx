@@ -2,42 +2,21 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { money, type Analytics } from "./api";
 import { useAuth } from "./auth";
-import { Empty, ErrorText, Metric, Panel } from "./components";
+import { Empty, ErrorText, Metric, PageHead } from "./components";
 
-type Bar = { key: string; label: string; value: number; text: string };
-function Bars({ data, label }: { data: Bar[]; label: string }) {
+type Column = { key: string; label: string; value: number; text: string; tick?: boolean };
+/** Single-series column chart. The summary label and the table carry exact values. */
+function ColumnChart({ data, label, peak }: { data: Column[]; label: string; peak: string }) {
   const maximum = Math.max(1, ...data.map(row => row.value));
-  return <div className="analytics-bars" aria-label={label}>
-    {data.map(row => <div className="analytics-bar" key={row.key}>
-      <div className="distribution-label"><span>{row.label}</span><strong>{row.text}</strong></div>
-      <meter value={row.value} min={0} max={maximum} aria-label={row.label + ": " + row.text} />
-    </div>)}
+  return <div className="column-chart" role="img" aria-label={label + ". Highest: " + peak}>
+    <span className="chart-max">{peak}</span>
+    <div className="columns">{data.map(row => <div className="column" key={row.key} title={row.label + ": " + row.text}>
+      <span className="column-track"><i style={{ height: (row.value / maximum) * 100 + "%" }}/></span>
+      <small>{row.tick ? row.label : ""}</small>
+    </div>)}</div>
   </div>;
 }
-// Actual values from the bounded analytics endpoint. The SVG visual is paired
-// with accessible exact values under an expandable table.
-function SalesChart({ data }: { data: Analytics["daily"] }) {
-  const max = Math.max(1, ...data.map(row => row.revenue_cents));
-  const slot = 480 / Math.max(1, data.length);
-  return <>
-    <svg className="sales-chart" viewBox="0 0 500 190" role="img" aria-label="Completed sales by order placement date">
-      {[30,70,110,150].map(y => <line key={y} x1="10" x2="490" y1={y} y2={y} stroke="#ded9cf" strokeDasharray="3 4"/>)}
-      {data.map((row,index) => {
-        const h = row.revenue_cents / max * 120;
-        return <g key={row.date}>
-          <rect x={10 + index * slot + slot * .18} y={150-h} width={slot*.64} height={h} rx="3" fill="#276349"><title>{row.date}: {money(row.revenue_cents)}</title></rect>
-          {(index === 0 || index === data.length-1 || data.length <= 7 || index % 7 === 0) &&
-            <text x={10 + (index+.5)*slot} y="173" textAnchor="middle" fill="#625d54" fontSize="10">{row.date.slice(5)}</text>}
-        </g>;
-      })}
-    </svg>
-    <details className="chart-values"><summary>Daily sales values</summary>
-      <table><thead><tr><th scope="col">Date</th><th scope="col">Delivered</th><th scope="col">Sales</th></tr></thead>
-        <tbody>{data.map(row=><tr key={row.date}><th scope="row">{row.date}</th><td>{row.completed_orders}</td><td>{money(row.revenue_cents)}</td></tr>)}</tbody>
-      </table>
-    </details>
-  </>;
-}
+const dayLabel = (date: string) => new Date(date + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 const hourLabel = (hour: number) => String(hour).padStart(2,"0") + ":00";
 export function RestaurantAnalytics() {
   const { api, account } = useAuth();
@@ -49,46 +28,61 @@ export function RestaurantAnalytics() {
   });
   const data = query.data;
   const peak = data ? [...data.hourly].sort((a,b) => b.placed_orders-a.placed_orders || a.hour-b.hour)[0] : null;
-  return <Panel title="Sales performance" id="analytics" subtitle="Your kitchen only. Sales reflect paid, delivered orders.">
-    <div className="buttons">
-      {([7,30] as const).map(value => <button key={value} className={days === value ? "primary" : "secondary"}
-        aria-pressed={days === value} onClick={() => setDays(value)}>Last {value} days</button>)}
-    </div>
+  const bestDay = data ? Math.max(0, ...data.daily.map(row => row.revenue_cents)) : 0;
+  const count = (value: number, one: string) => value + " " + (value === 1 ? one : one + "s");
+  return <section className="page-section" id="analytics">
+    <PageHead title="Sales analytics" subtitle={data ? dayLabel(data.start_date) + " to " + dayLabel(data.end_date) + ", India time, including today so far" : undefined}>
+      <div className="segmented" role="group" aria-label="Period">
+        {([7,30] as const).map(value => <button key={value} type="button"
+          aria-pressed={days === value} onClick={() => setDays(value)}>Last {value} days</button>)}
+      </div>
+    </PageHead>
     <ErrorText error={query.error}/>
     {query.isPending && <Empty>Loading your sales…</Empty>}
     {data && <>
-      <div className="analytics-period">{data.start_date} — {data.end_date} · India time · includes today so far</div>
-      <div className="metrics four">
-        <Metric label="Completed sales" value={money(data.summary.revenue_cents)}/>
+      <div className="metrics four lead">
+        <Metric label="Completed sales" value={money(data.summary.revenue_cents)} detail={money(data.summary.discount_cents) + " given in discounts"}/>
+        <Metric label="Average sale" value={data.summary.average_order_cents === null ? "—" : money(data.summary.average_order_cents)} detail="Per delivered order"/>
         <Metric label="Orders placed" value={data.summary.placed_orders} detail={data.summary.cancelled_orders + " cancelled"}/>
-        <Metric label="Delivered orders" value={data.summary.completed_orders}/>
-        <Metric label="Average sale" value={data.summary.average_order_cents === null ? "—" : money(data.summary.average_order_cents)}/>
+        <Metric label="Delivered orders" value={data.summary.completed_orders} detail="Paid and delivered"/>
       </div>
-      <p className="muted">Discounts on completed orders: <strong>{money(data.summary.discount_cents)}</strong></p>
-      {data.summary.placed_orders === 0 && <Empty>No orders in this period yet. Your sales will appear here after your first completed delivery.</Empty>}
-      <div className="split analytics-charts">
-        <section className="analytics-section">
-          <h3>Daily sales</h3>
-          <SalesChart data={data.daily}/>
+      {data.summary.placed_orders === 0 ? <Empty>No orders in this period yet. Your sales will appear here after your first completed delivery.</Empty> : <>
+      <div className="chart-pair">
+        <section className="panel">
+          <h2>Daily sales</h2>
+          <ColumnChart label="Completed sales by order placement date" peak={money(bestDay)}
+            data={data.daily.map((row, index) => ({ key: row.date, label: dayLabel(row.date), value: row.revenue_cents, text: money(row.revenue_cents),
+              tick: data.daily.length <= 7 || index % 7 === 0 }))}/>
+          <details className="chart-values"><summary>Daily sales values</summary>
+            <table><thead><tr><th scope="col">Date</th><th scope="col">Delivered</th><th scope="col">Sales</th></tr></thead>
+              <tbody>{data.daily.map(row=><tr key={row.date}><th scope="row">{dayLabel(row.date)}</th><td>{row.completed_orders}</td><td>{money(row.revenue_cents)}</td></tr>)}</tbody>
+            </table>
+          </details>
         </section>
-        <section className="analytics-section">
-          <h3>Ordering hours</h3>
+        <section className="panel">
+          <h2>Ordering hours</h2>
           {peak && peak.placed_orders > 0 ? <>
-            <p>Peak: <strong>{hourLabel(peak.hour)}–{hourLabel((peak.hour+1)%24)}</strong> · {peak.placed_orders} {peak.placed_orders === 1 ? "order" : "orders"}</p>
-            <Bars label="Peak ordering hours" data={data.hourly.filter(row => row.placed_orders > 0).map(row => ({
-              key: String(row.hour), label: hourLabel(row.hour), value: row.placed_orders, text: String(row.placed_orders),
-            }))}/>
+            <ColumnChart label="Orders placed by hour" peak={count(peak.placed_orders, "order") + " at " + hourLabel(peak.hour)}
+              data={Array.from({ length: 24 }, (_, hour) => {
+                const placed = data.hourly.find(row => row.hour === hour)?.placed_orders ?? 0;
+                return { key: String(hour), label: hourLabel(hour), value: placed, text: count(placed, "order"), tick: hour % 6 === 0 };
+              })}/>
+            <details className="chart-values"><summary>Hourly order counts</summary>
+              <table><thead><tr><th scope="col">Hour</th><th scope="col">Orders</th></tr></thead>
+                <tbody>{data.hourly.filter(row => row.placed_orders > 0).map(row => <tr key={row.hour}><th scope="row">{hourLabel(row.hour)}</th><td>{row.placed_orders}</td></tr>)}</tbody>
+              </table>
+            </details>
           </> : <Empty>No ordering activity yet.</Empty>}
         </section>
       </div>
-      <section className="analytics-section">
-        <h3>Best-selling items</h3>
-        {data.top_items.length ? <ol className="sales-items">{data.top_items.map(item =>
-          <li key={item.menu_item_id+":"+item.name}>
-            <div><strong>{item.name}</strong><small>{item.quantity} {item.quantity === 1 ? "unit" : "units"} sold</small></div>
-            <strong>{money(item.revenue_cents)}</strong>
-          </li>)}</ol> : <Empty>No paid, delivered items in this period.</Empty>}
-      </section>
+      <section className="page-section">
+        <h2>Best-selling items</h2>
+        {data.top_items.length ? <table className="data-table">
+          <thead><tr><th scope="col">Dish</th><th scope="col">Units sold</th><th scope="col">Sales</th></tr></thead>
+          <tbody>{data.top_items.map(item => <tr key={item.menu_item_id+":"+item.name}>
+            <th scope="row">{item.name}</th><td>{item.quantity}</td><td>{money(item.revenue_cents)}</td>
+          </tr>)}</tbody></table> : <Empty>No paid, delivered items in this period.</Empty>}
+      </section></>}
     </>}
-  </Panel>;
+  </section>;
 }

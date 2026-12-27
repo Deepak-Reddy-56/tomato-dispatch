@@ -1,0 +1,51 @@
+.login { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); min-height: 100svh; }
+.login-art { position: sticky; top: 0; height: 100svh; overflow: hidden; isolation: isolate; display: flex; flex-direction: column; gap: clamp(28px, 9vh, 96px); padding: clamp(28px, 4vw, 56px); background: var(--tomato-field); color: #fff6ea; }
+.login-art .brand { color: #fffbf1; }
+.login-art .brand .accent { color: #ffc9ad; }
+.login-art .brand-mark { background: #fffbf1; color: var(--tomato-dark); }
+.login-tagline { font-size: clamp(2.5rem, 4.4vw, 4.2rem); font-weight: 740; letter-spacing: -.04em; line-height: 1.03; }
+.login-art-copy p + p { margin-top: 18px; max-width: 34ch; font-size: 1.08rem; color: #ffe5d6; }
+.login-photo {
+  position: absolute; z-index: -1; right: 0; bottom: 0; width: 100%; height: 66%;
+  background: url("../assets/food-editorial.webp") 82% 50% / cover no-repeat;
+  -webkit-mask-image: linear-gradient(#0000, #000 26%); mask-image: linear-gradient(#0000, #000 26%);
+  animation: plate-in 520ms var(--ease-move) both;
+}
+.login-content { display: grid; place-items: center; min-width: 0; padding: clamp(24px, 4vw, 64px) clamp(20px, 4vw, 64px); }
+.login-form { width: 100%; max-width: 440px; }
+.login-form > .brand { display: none; }
+.login-form > h1 { margin-bottom: 8px; }
+.login-form > p { margin-bottom: 24px; color: var(--muted); }
+.login-form .primary { width: 100%; min-height: 48px; }
+.password-field { position: relative; display: block; }
+.password-field input { padding-right: 54px; }
+.password-toggle { position: absolute; right: 2px; top: 1px; bottom: 1px; width: 44px; min-height: 0; padding: 0; background: transparent; color: var(--muted); }
+.role-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0 0 20px; padding: 0; border: 0; }
+.role-picker legend { margin-bottom: 8px; padding: 0; font-size: .88rem; font-weight: 650; }
+.role-option { position: relative; display: block; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--panel); cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+.role-option.selected { border-color: var(--tomato); background: #fbebe2; box-shadow: inset 0 0 0 1px var(--tomato); }
+.role-option:has(:focus-visible) { outline: 3px solid #236f50; outline-offset: 2px; }
+.role-option input { position: absolute; top: 12px; right: 10px; width: 17px; height: 17px; margin: 0; accent-color: var(--tomato); }
+.role-option input:focus-visible { outline: none; }
+.role-option strong { display: block; padding-right: 20px; font-size: .9rem; line-height: 1.3; }
+.role-option small { display: block; margin-top: 4px; color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.form .age-confirmation { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 500; cursor: pointer; }
+.form .age-confirmation input { width: 20px; height: 20px; min-height: 0; flex-shrink: 0; accent-color: var(--tomato); }
+.signup-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; margin-top: 18px; color: var(--muted); font-size: .9rem; }
+@media (hover: hover) {
+  .password-toggle:hover:not(:disabled) { background: #eeeae1; color: var(--ink); }
+  .role-option:hover:not(.selected) { border-color: #8b8479; background: #fbf8f1; }
+}
+@media (max-width: 860px) {
+  .login { display: block; }
+  .login-art { position: relative; height: clamp(190px, 38vw, 300px); padding: 20px; gap: 20px; }
+  .login-tagline { font-size: clamp(1.75rem, 7vw, 2.8rem); }
+  .login-art-copy p + p { display: none; }
+  .login-photo { height: 100%; width: 74%; background-position: 100% 50%; -webkit-mask-image: linear-gradient(90deg, #0000, #000 34%); mask-image: linear-gradient(90deg, #0000, #000 34%); }
+  .login-content { padding: 28px 20px 48px; }
+}
+@media (max-width: 460px) {
+  .role-picker { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .role-option { padding: 10px 12px; }
+  .role-option small { margin-top: 1px; }
+}

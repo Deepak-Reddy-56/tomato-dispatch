@@ -13,14 +13,25 @@ const paths: Record<string, string> = {
   offers: "M4 4h16v13H9l-5 4z M8 9h8 M8 13h5",
   route: "M5 4h.01 M19 20h.01 M5 4h10a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h10",
   overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M20 20l-4-4",
+  back: "M19 12H5 M11 6l-6 6 6 6", next: "M5 12h14 M13 6l6 6-6 6",
+  plus: "M12 5v14 M5 12h14", minus: "M5 12h14", check: "M5 12.5l4.5 4.5L19 7.5",
+  camera: "M4 7h3l2-3h6l2 3h3v12H4z M12 9.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
+  locate: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z M12 2v4 M12 18v4 M2 12h4 M18 12h4",
+  print: "M7 9V3h10v6 M7 17H4V9h16v8h-3 M7 14h10v7H7z",
+  eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  "eye-off": "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M4 4l16 16",
+  close: "m6 6 12 12M18 6 6 18",
   applications: "M3 21v-3a6 6 0 0 1 12 0v3 M9 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M18 8v8 M14 12h8",
 };
-export function NavIcon({ name }: { name: string }) {
-  return <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name] ?? paths.overview}/></svg>;
+/** Shared line icon set. `size` is in CSS pixels. */
+export function NavIcon({ name, size = 22 }: { name: string; size?: number }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name] ?? paths.overview}/></svg>;
 }
-export const destinations: Record<Role, readonly (readonly [string,string])[]> = {
-  customer: [["Explore","explore"],["Deals","deals"],["Cart","cart"],["Your orders","orders"],["Support","support"]],
-  restaurant: [["Kitchen orders","orders"],["Menu","menu"],["Promotions","promotions"],["Sales analytics","analytics"],["Pickup location","pickup"]],
-  rider: [["Current shift","shift"],["Incoming offers","offers"],["Planned route","route"],["Deliveries","orders"]],
-  admin: [["Overview","overview"],["Applications","applications"],["Orders","orders"]],
+/** [accessible label, route segment, short label for the mobile bar] */
+export const destinations: Record<Role, readonly (readonly [string, string, string])[]> = {
+  customer: [["Explore","explore","Explore"],["Deals","deals","Deals"],["Cart","cart","Cart"],["Your orders","orders","Orders"],["Support","support","Support"]],
+  restaurant: [["Kitchen orders","orders","Orders"],["Menu","menu","Menu"],["Promotions","promotions","Promotions"],["Sales analytics","analytics","Sales"],["Pickup location","pickup","Pickup"]],
+  rider: [["Current shift","shift","Shift"],["Incoming offers","offers","Offers"],["Planned route","route","Route"],["Deliveries","orders","Deliveries"]],
+  admin: [["Overview","overview","Overview"],["Applications","applications","Applications"],["Orders","orders","Orders"]],
 };
