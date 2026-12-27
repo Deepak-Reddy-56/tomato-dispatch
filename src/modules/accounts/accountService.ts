@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { MAX_APPLICATION_RIDER_CAPACITY } from "../riders/riderCapacityService.js";
 import { pool, withTransaction } from "../../config/database.js";
 import type { UserRole } from "../../plugins/auth.js";
 import { Errors } from "../../utils/errors.js";
@@ -24,7 +25,7 @@ export const identitySchema = z
 export const provisionSchema = identitySchema
   .extend({
     role: z.enum(["admin", "customer", "restaurant", "rider"]),
-    capacity: z.number().int().min(1).max(2).optional(),
+    capacity: z.number().int().min(1).max(MAX_APPLICATION_RIDER_CAPACITY).optional(),
   })
   .strict();
 export type Account = {

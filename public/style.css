@@ -237,3 +237,7 @@ footer { margin-top: 20px; color: var(--muted); display: flex; justify-content: 
   .pill { font-size: 10px; padding: 5px 7px; }
   .metric-glyph { width: 28px; height: 28px; font-size: 15px; }
 }
+.scenario-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 650; }
+.scenario-label select { padding: 9px; border: 1px solid #d2d9d0; border-radius: 8px; background: #fff; color: #203a2b; font: inherit; }
+.map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; }
+.map-controls small, .map-controls a { font-size: 12px; }

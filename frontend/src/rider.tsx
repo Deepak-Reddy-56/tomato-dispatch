@@ -1,3 +1,4 @@
+import { LiveMap } from "./liveMap";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { json, money, short, titleCase, type Order } from "./api";
@@ -148,6 +149,38 @@ function OfferCard({ offer }: { offer: Offer }) {
     </article>
   );
 }
+type Capacity = { capacity: number; active: number; reserved: number; available: number };
+function ShiftCapacity({ id }: { id: string }) {
+  const { api } = useAuth();
+  const { data, error } = useQuery({
+    queryKey: ["capacity", id],
+    queryFn: () => api<Capacity>("/api/riders/" + id + "/capacity"),
+    refetchInterval: 5000,
+  });
+  const [choice, setChoice] = useState<number | null>(null);
+  const update = useAction((capacity: number) =>
+    api<Capacity>("/api/riders/" + id + "/capacity", json({ capacity }, "PATCH")),
+    [["capacity", id], ["route"], ["offers"]]);
+  const chosen = choice ?? data?.capacity ?? 2;
+  return <Panel title="Carrying capacity" subtitle="Set the number of orders you can safely carry this shift. You can change it at any time.">
+    <ErrorText error={error} />
+    {data && <>
+      <div className="metrics">
+        <Metric label="Current limit" value={data.capacity} />
+        <Metric label="Assigned / reserved" value={data.active + " / " + data.reserved} />
+        <Metric label="Available slots" value={data.available} />
+      </div>
+      <form className="capacity-form" onSubmit={event => { event.preventDefault(); update.mutate(chosen); }}>
+        <label htmlFor="shift-capacity">Orders you can carry</label>
+        <select id="shift-capacity" value={chosen} onChange={event => setChoice(Number(event.target.value))}>
+          {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <option key={n} value={n} disabled={n < data.active + data.reserved}>{n}</option>)}
+        </select>
+        <button disabled={update.isPending || chosen === data.capacity || chosen < data.active + data.reserved}>Save capacity</button>
+      </form>
+      <ErrorText error={update.error} />
+    </>}
+  </Panel>;
+}
 export function Rider({ section }: { section: string }) {
   const { api, account } = useAuth();
   const id = account!.id;
@@ -197,6 +230,7 @@ export function Rider({ section }: { section: string }) {
           value={gps.last ? gps.last.toLocaleTimeString() : "—"}
         />
       </div>}
+      {section === "shift" && <ShiftCapacity id={id} />}
       {section === "offers" && <Panel
           title="Incoming offers" id="offers"
           subtitle="Accept before the server-side 30-second timeout"
@@ -217,6 +251,9 @@ export function Rider({ section }: { section: string }) {
           subtitle="Geographic route estimate from dispatch, not road navigation"
         >
           <ErrorText error={route.error} />
+          {route.data?.location && <LiveMap options={{ rider: route.data.location, stops: route.data.route?.stops ?? [],
+            orders: (route.data.route?.stops ?? []).filter(stop => stop.action === "DROPOFF").map(stop => ({ id: stop.order_id, dropoff: stop })) }}
+            locationLabel="Your confirmed GPS position and approximate planned stops." />}
 
           {route.data?.route?.stops.length ? (
             <ol className="stops">

@@ -2,13 +2,15 @@ import { createClient, HttpError, isTerminal, percentile95, signMockPayment, sle
 import { drawRoute } from "./route-map.js";
 
 const $ = id => document.getElementById(id);
+const scenario = () => ({pair: { riders: 1, capacity: 2 }, batch: { riders: 1, capacity: 5 }, fleet: { riders: 3, capacity: 2 }})[$("scenario").value];
 const stages = ["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED"];
 const stageLabels = ["Placed", "Accepted", "Ready", "Picked up", "Delivered"];
 const phaseLabels = ["Not started", "Orders created", "Ready", "Assigned", "Complete"];
 const center = { latitude: 12.93, longitude: 77.65 };
 let session = null, phase = 0, running = false, creating = false, asking = false;
 let heartbeat, offerPoll, healthPoll, heartbeatBusy = false, offersBusy = false, healthBusy = false;
-let controllers = [], plan = null, pendingOffers = [], riderPoint = null, lastPing = null;
+let controllers = [], plans = new Map(), pendingOffers = [], riderPoints = new Map(), lastPing = null;
+let streetMap = false;
 const snapshots = new Map(), streams = new Map(), acceptedTimes = new Map();
 let events = [], requestTimes = [], requestCount = 0, requestErrors = 0;
 
@@ -67,6 +69,8 @@ function renderDiagnostics() {
 }
 
 function controlState() {
+  $("scenario").disabled = running || (phase > 0 && phase < 4);
+  $("street-map").disabled = !session;
   $("start").disabled = running || asking || (phase > 0 && phase < 4);
   $("start").textContent = phase === 4 ? "Create new orders" : "Create orders";
   $("run").disabled = running || asking;
@@ -128,7 +132,7 @@ function renderOrders() {
   $("order-count").textContent = `${orders.length} order${orders.length === 1 ? "" : "s"}`;
   for (const order of orders) list.append(renderOrder(order));
   if (creating) {
-    for (let i = orders.length; i < 2; i++) {
+    for (let i = orders.length; i < scenario().riders * scenario().capacity; i++) {
       const box = el("div", undefined, "order loading-order");
       box.setAttribute("aria-hidden", "true");
       for (const cls of ["skeleton short", "skeleton long", "skeleton"]) box.append(el("i", undefined, cls));
@@ -149,7 +153,7 @@ function renderOffers() {
     const expiry = Date.parse(offer.expires_at);
     const expires = Number.isFinite(expiry) ? new Date(expiry).toLocaleTimeString([], { hour12: false }) : "—";
     const item = el("li");
-    item.append(el("b", orderName(offer.order_id)), el("span", `Expires ${expires}`));
+    item.append(el("b", orderName(offer.order_id) + " · " + short(offer.rider.id)), el("span", `Expires ${expires}`));
     list.append(item);
   }
   if (!pendingOffers.length) list.append(el("li", phase === 2 ? "Waiting for the worker's next offer." : "No pending offers for this session.", "empty"));
@@ -157,19 +161,29 @@ function renderOffers() {
 function renderRoute() {
   const stops = $("stops");
   stops.replaceChildren();
-  for (const stop of plan?.route?.stops ?? []) {
-    const item = el("li");
-    item.append(el("b", `${stop.action === "PICKUP" ? "Pick up" : "Drop off"} · ${orderName(stop.order_id)}`), el("span", `${stop.cumulative_km.toFixed(2)} km`));
-    stops.append(item);
+  const riders = session?.riders ?? [];
+  const routed = [...plans.entries()];
+  for (const [riderId, plan] of routed) {
+    for (const stop of plan?.route?.stops ?? []) {
+      const item = el("li");
+      item.append(el("b", `${stop.action === "PICKUP" ? "Pick up" : "Drop off"} · ${orderName(stop.order_id)} · Rider ${riders.findIndex(r => r.id === riderId) + 1}`), el("span", `${stop.cumulative_km.toFixed(2)} km`));
+      stops.append(item);
+    }
   }
   if (!stops.children.length) stops.append(el("li", phase === 4 ? "All route stops completed." : "No accepted route has been returned yet.", "empty"));
-  $("route-distance").textContent = plan?.route ? `${plan.route.distance_km.toFixed(2)} km` : "—";
-  $("route-description").textContent = plan ? `${plan.order_count} active · ${plan.method.replaceAll("_", " ")}` : "Awaiting accepted offers";
-  $("rider-identity").textContent = session ? `#${short(session.rider.id)}` : "—";
-  const live = [...snapshots.values()].filter(s => s.rider_location && s.assigned_rider_id === session?.rider.id && !isTerminal(s.status))
-    .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at))[0]?.rider_location;
-  const location = live ?? riderPoint;
-  $("rider-location").textContent = location ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "—";
+  $("route-distance").textContent = routed.length ? `${routed.reduce((sum, [, p]) => sum + (p.route?.distance_km ?? 0), 0).toFixed(2)} km` : "—";
+  $("route-description").textContent = routed.length ? `${routed.reduce((sum, [, p]) => sum + p.order_count, 0)} active · geographic estimate` : "Awaiting accepted offers";
+  $("rider-identity").textContent = riders.length === 1 ? `#${short(riders[0].id)}` : riders.length ? `${riders.length} simulated riders` : "—";
+  const markers = riders.flatMap((rider, index) => {
+    const live = [...snapshots.values()].filter(s => s.rider_location && s.assigned_rider_id === rider.id && !isTerminal(s.status))
+      .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at))[0]?.rider_location;
+    // Confirmed POST pings are the source for synthetic positions; SSE supplies
+    // the customers' authoritative tracking snapshots.
+    const point = riderPoints.get(rider.id) ?? live;
+    return point ? [{ point, label: "Rider " + (index + 1) }] : [];
+  });
+  const location = markers[0]?.point;
+  $("rider-location").textContent = location ? riders.length === 1 ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : `${markers.length} confirmed positions` : "—";
   const connections = [...streams.values()];
   const streamLabel = !session ? "Awaiting session" : phase === 4 ? "Deliveries confirmed" :
     connections.includes("live") ? "Authenticated SSE" : connections.includes("reconnecting") ? "Reconnecting stream" :
@@ -178,21 +192,27 @@ function renderRoute() {
   $("stream-status").parentElement.classList.toggle("live", connections.includes("live") || phase === 4);
   $("map-placeholder").hidden = Boolean(session);
   drawRoute($("map"), {
-    origin: session?.origin, rider: location, orders: session?.orders,
-    stops: plan?.route?.stops, delivered: new Set((session?.orders ?? []).filter(o => snapshots.get(o.id)?.status === "DELIVERED").map(o => o.id)),
+    origin: session?.origin, rider: riders.length === 1 ? location : null,
+    riders: riders.length > 1 ? markers : [], orders: session?.orders,
+    stops: riders.length === 1 ? plans.get(riders[0].id)?.route?.stops : [],
+    delivered: new Set((session?.orders ?? []).filter(o => snapshots.get(o.id)?.status === "DELIVERED").map(o => o.id)),
+    streetMap, onMapStatus: message => { $("map-mode").textContent = message; },
   });
 }
 function render() {
   const orders = session?.orders ?? [];
   $("metric-orders").textContent = orders.length;
-  // The only capacity counted is the demo rider's active confirmed orders.
+  const riders = session?.riders ?? [];
   const active = orders.filter(o => {
-    const s = snapshots.get(o.id);
-    return s?.assigned_rider_id === session?.rider.id && ["READY", "PICKED_UP"].includes(s.status);
+    const snapshot = snapshots.get(o.id);
+    return riders.some(r => r.id === snapshot?.assigned_rider_id) && ["READY", "PICKED_UP"].includes(snapshot.status);
   }).length;
-  const capacity = session?.rider.capacity ?? 2;
+  const capacity = riders.reduce((sum, r) => sum + r.capacity, 0);
   $("metric-capacity").textContent = session ? `${active} / ${capacity}` : "—";
-  $("capacity-caption").textContent = session ? "Accepted active orders" : "No rider allocated";
+  $("capacity-caption").textContent = session ? "Accepted active orders / fleet slots" : "No rider allocated";
+  if ($("capacity-bars").children.length !== (capacity || 2)) {
+    $("capacity-bars").replaceChildren(...Array.from({ length: capacity || 2 }, () => el("i")));
+  }
   [...$("capacity-bars").children].forEach((bar, index) => bar.classList.toggle("active", index < active));
   $("metric-delivered").textContent = orders.filter(o => snapshots.get(o.id)?.status === "DELIVERED").length;
   $("metric-dispatch").textContent = acceptedTimes.size ? `${Math.round([...acceptedTimes.values()].reduce((sum, ms) => sum + ms, 0) / acceptedTimes.size)} ms` : "—";
@@ -208,33 +228,36 @@ function onSnapshot(order, next) {
   snapshots.set(order.id, next);
   render();
 }
-async function ping(point) {
+async function ping(rider, point) {
   const current = session;
-  if (!current || heartbeatBusy) return;
-  heartbeatBusy = true;
-  try {
-    await api(`/api/riders/${current.rider.id}/location`, {
-      method: "POST", token: current.rider.token, body: { lat: point.latitude, lng: point.longitude },
-    });
-    if (session !== current) return;
-    riderPoint = point;
-    lastPing = new Date();
-    renderRoute(); renderDiagnostics();
-  } finally { heartbeatBusy = false; }
+  if (!current) return;
+  await api(`/api/riders/${rider.id}/location`, {
+    method: "POST", token: rider.token, body: { lat: point.latitude, lng: point.longitude },
+  });
+  if (session !== current) return;
+  riderPoints.set(rider.id, point);
+  lastPing = new Date();
+  renderRoute(); renderDiagnostics();
 }
 async function refreshPlan() {
-  plan = await api(`/api/riders/${session.rider.id}/route`, { token: session.rider.token });
-  render();
+  const current = session;
+  const pairs = await Promise.all(current.riders.map(async rider => [
+    rider.id, await api(`/api/riders/${rider.id}/route`, { token: rider.token }),
+  ]));
+  if (session === current) { plans = new Map(pairs); render(); }
 }
 async function refreshOffers() {
   if (!session || offersBusy) return;
   offersBusy = true;
   const current = session;
   try {
-    const { offers } = await api(`/api/riders/${current.rider.id}/offers`, { token: current.rider.token });
+    const groups = await Promise.all(current.riders.map(async rider => {
+      const { offers } = await api(`/api/riders/${rider.id}/offers`, { token: rider.token });
+      return offers.map(offer => ({ ...offer, rider }));
+    }));
     if (session === current) {
       const ids = new Set(current.orders.map(o => o.id));
-      pendingOffers = offers.filter(offer => ids.has(offer.order_id));
+      pendingOffers = groups.flat().filter(offer => ids.has(offer.order_id));
       renderOffers();
     }
   } finally { offersBusy = false; }
@@ -248,7 +271,8 @@ function stopSession() {
 async function start() {
   stopSession();
   while (heartbeatBusy || offersBusy) await sleep(50);
-  session = null; phase = 0; plan = null; riderPoint = null; lastPing = null;
+  const previousOrigin = session?.origin;
+  session = null; phase = 0; plans.clear(); riderPoints.clear(); lastPing = null;
   snapshots.clear(); streams.clear(); acceptedTimes.clear(); pendingOffers = [];
   events = []; requestTimes = []; requestCount = 0; requestErrors = 0;
   creating = true;
@@ -256,20 +280,24 @@ async function start() {
   $("answer").textContent = "Choose an order to ask a question.";
   $("answer").className = "answer";
   setPill("support-mode", "Not requested", "neutral");
-  notice("Creating evaluation actors and two unpaid orders…");
+  const config = scenario(), orderCount = config.riders * config.capacity;
+  notice(`Creating evaluation actors and ${orderCount} unpaid orders…`);
   controlState(); render(); renderActivity();
   // Vary the synthetic pickup zone to reduce interference across demo tabs;
   // this is not a guarantee of isolation from other users of the public hook.
-  const origin = { latitude: center.latitude + (Math.random() - .5) * .06, longitude: center.longitude + (Math.random() - .5) * .06 };
-  const { riders: [rider], restaurants: [restaurant], customers } = await api("/api/eval/actors", {
-    method: "POST", body: { riders: 1, restaurants: 1, customers: 2, near: { lat: origin.latitude, lng: origin.longitude }, rider_capacity: 2 },
+  let origin = { latitude: center.latitude + (Math.random() - .5) * .06, longitude: center.longitude + (Math.random() - .5) * .06 };
+  if (previousOrigin && Math.hypot(origin.latitude - previousOrigin.latitude, origin.longitude - previousOrigin.longitude) < .025) {
+    origin = { latitude: previousOrigin.latitude < center.latitude ? center.latitude + .03 : center.latitude - .03, longitude: origin.longitude };
+  }
+  const { riders, restaurants: [restaurant], customers } = await api("/api/eval/actors", {
+    method: "POST", body: { riders: config.riders, restaurants: 1, customers: orderCount, near: { lat: origin.latitude, lng: origin.longitude }, rider_capacity: config.capacity },
   });
   const { items } = await api(`/api/restaurants/${restaurant.id}/menu`, { token: restaurant.token });
-  session = { rider, restaurant, origin, orders: [] };
-  log("Synthetic rider, restaurant and customers created");
-  for (let index = 0; index < 2; index++) {
+  session = { riders, restaurant, origin, orders: [] };
+  log(`${riders.length} synthetic riders, restaurant and customers created`);
+  for (let index = 0; index < orderCount; index++) {
     const customer = customers[index];
-    const dropoff = { latitude: origin.latitude + .009 + index * .002, longitude: origin.longitude + .011 + index * .002 };
+    const dropoff = { latitude: origin.latitude + .009 + index * .00065, longitude: origin.longitude + .011 + index * .00065 };
     const order = await api("/api/orders", {
       method: "POST", token: customer.token, headers: { "Idempotency-Key": crypto.randomUUID() },
       body: { restaurant_id: restaurant.id, delivery_location: dropoff, items: [{ menu_item_id: items[0].id, quantity: 1 }] },
@@ -291,20 +319,24 @@ async function start() {
     });
     render();
   }
-  await ping(origin);
+  await Promise.all(riders.map((rider, index) => ping(rider, { latitude: origin.latitude - index * .0004, longitude: origin.longitude - index * .0004 })));
   heartbeat = setInterval(() => {
     // Route simulation owns location during an active drive action. Never
     // race it with a background ping containing an older coordinate.
-    if (session && phase !== 4 && !(running && phase === 3) && riderPoint) {
-      void ping(riderPoint).catch(() => notice("Rider heartbeat failed. Check API readiness.", true));
+    if (session && phase !== 4 && !(running && phase === 3) && !heartbeatBusy) {
+      heartbeatBusy = true;
+      const current = session;
+      void Promise.all(current.riders.map(rider => ping(rider, riderPoints.get(rider.id))))
+        .catch(() => notice("Rider heartbeat failed. Check API readiness.", true))
+        .finally(() => { heartbeatBusy = false; });
     }
   }, 5000);
   phase = 1; creating = false; controlState(); render();
-  notice("Two unpaid orders created. Pay and prepare them to trigger asynchronous dispatch.");
+  notice(`${orderCount} unpaid orders created. Pay and prepare them to trigger asynchronous dispatch.`);
 }
 const change = (id, token, status) => api(`/api/orders/${id}/status`, { method: "POST", token, body: { status } });
 async function prepare() {
-  notice("Signing mock payments and preparing both orders…");
+  notice("Signing mock payments and preparing orders…");
   for (const order of session.orders) {
     const current = await api(`/api/orders/${order.id}`, { token: order.customer.token });
     if (current.payment_status !== "SUCCEEDED") {
@@ -319,7 +351,7 @@ async function prepare() {
     }
   }
   phase = 2; controlState(); render();
-  notice("Both orders are READY. The dispatch worker will create offers. Accept promptly.");
+  notice("Orders are READY. The dispatch worker will create offers. Accept promptly.");
   clearInterval(offerPoll);
   offerPoll = setInterval(() => {
     if (phase === 2 && !running) void refreshOffers().catch(() => {});
@@ -332,7 +364,7 @@ async function accept() {
     await refreshOffers();
     for (const offer of pendingOffers) {
       try {
-        await api(`/api/riders/${session.rider.id}/offers/${offer.offer_id}/accept`, { method: "POST", token: session.rider.token });
+        await api(`/api/riders/${offer.rider.id}/offers/${offer.offer_id}/accept`, { method: "POST", token: offer.rider.token });
       } catch (error) {
         if (error instanceof HttpError && error.status === 409) continue;
         throw error;
@@ -342,12 +374,12 @@ async function accept() {
       log(`${orderName(order.id)} offer accepted`);
     }
     await refreshPlan();
-    if (plan.order_count === 2) {
+    if ([...plans.values()].reduce((sum, plan) => sum + plan.order_count, 0) >= session.orders.length) {
       const checks = await Promise.all(session.orders.map(o => api(`/api/orders/${o.id}`, { token: o.customer.token })));
-      if (!checks.every(o => o.assigned_rider_id === session.rider.id)) throw new Error("A different active demo may be sharing this rider. Retry in an isolated session.");
+      if (!checks.every(o => session.riders.some(rider => rider.id === o.assigned_rider_id))) throw new Error("A different active demo may be sharing this rider. Retry in an isolated session.");
       phase = 3; pendingOffers = []; clearInterval(offerPoll);
       controlState(); render();
-      notice("Both orders accepted. The route plan comes directly from the backend.");
+      notice("All orders accepted. Route plans come directly from the backend.");
       return;
     }
     await sleep(400);
@@ -358,20 +390,26 @@ async function drive() {
   notice("Sending simulated rider pings and following the backend pickup/dropoff sequence…");
   // If a heartbeat was already in flight, let it finish first.
   while (heartbeatBusy) await sleep(100);
-  for (let index = 0; index < 4; index++) {
-    await refreshPlan();
-    const stop = plan?.route?.stops?.[0];
-    if (!stop) break;
-    if (!session.orders.some(o => o.id === stop.order_id)) throw new Error("Unexpected order in the route. Do not drive another demo's orders.");
-    const from = riderPoint;
-    for (let step = 1; step <= 2; step++) {
-      await sleep(2500);
-      await ping({ latitude: from.latitude + (stop.latitude - from.latitude) * step / 2, longitude: from.longitude + (stop.longitude - from.longitude) * step / 2 });
-      await refreshPlan();
+  // Independently advance each rider. Every simulated movement is acknowledged
+  // by the same public location endpoint before the marker moves.
+  const results = await Promise.allSettled(session.riders.map(async rider => {
+    for (let index = 0; index < session.orders.length * 2; index++) {
+      const plan = await api(`/api/riders/${rider.id}/route`, { token: rider.token });
+      plans.set(rider.id, plan); render();
+      const stop = plan.route?.stops?.[0];
+      if (!stop) break;
+      if (!session.orders.some(o => o.id === stop.order_id)) throw new Error("Unexpected order in the route. Do not drive another demo's orders.");
+      const from = riderPoints.get(rider.id);
+      for (let step = 1; step <= 2; step++) {
+        await sleep(2500);
+        await ping(rider, { latitude: from.latitude + (stop.latitude - from.latitude) * step / 2, longitude: from.longitude + (stop.longitude - from.longitude) * step / 2 });
+      }
+      await change(stop.order_id, rider.token, stop.action === "PICKUP" ? "PICKED_UP" : "DELIVERED");
+      log(`Rider ${session.riders.indexOf(rider) + 1} · ${orderName(stop.order_id)} · ${stop.action === "PICKUP" ? "Pickup confirmed" : "Delivery confirmed"}`);
     }
-    await change(stop.order_id, session.rider.token, stop.action === "PICKUP" ? "PICKED_UP" : "DELIVERED");
-    log(`${orderName(stop.order_id)} · ${stop.action === "PICKUP" ? "Pickup confirmed" : "Delivery confirmed"}`);
-  }
+  }));
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
   await refreshPlan();
   const checks = await Promise.all(session.orders.map(o => api(`/api/orders/${o.id}`, { token: o.customer.token })));
   if (!checks.every(o => o.status === "DELIVERED")) throw new Error("Route is not complete. Retry Drive route.");
@@ -379,8 +417,8 @@ async function drive() {
   phase = 4; clearInterval(heartbeat); clearInterval(offerPoll);
   pendingOffers = [];
   controlState(); render();
-  notice("Both deliveries confirmed by the order API. Ask support or run a new demo.");
-  log("Session complete · 2/2 orders delivered");
+  notice("All deliveries confirmed by the order API. Ask support or run a new demo.");
+  log(`Session complete · ${checks.length}/${checks.length} orders delivered`);
 }
 async function run() {
   if (phase === 0 || phase === 4) await start();
@@ -460,3 +498,11 @@ updateNavigation();
 window.addEventListener("resize", renderRoute);
 window.addEventListener("pagehide", () => { stopSession(); clearInterval(healthPoll); });
 controlState(); render(); void refreshHealth(); healthPoll = setInterval(refreshHealth, 5000);
+
+$("street-map").addEventListener("click", () => {
+  streetMap = !streetMap;
+  $("street-map").textContent = streetMap ? "Hide street map" : "Show street map";
+  $("street-map").setAttribute("aria-pressed", String(streetMap));
+  $("map-attribution").hidden = !streetMap;
+  renderRoute();
+});

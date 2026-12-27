@@ -52,6 +52,8 @@ export type TrackingSnapshot = {
     pickup_to_customer_seconds: number;
   } | null;
   observed_at: string;
+  pickup_location?: Coordinate | null;
+  delivery_location?: Coordinate | null;
   delivery_request?: { request_id: string; expires_at: string } | null;
 };
 
@@ -132,11 +134,11 @@ async function calculateEta(
     return unavailable("stale_rider_location");
   }
 
-  // A two-order accepted route must include any intervening stop in ETA.
+  // A multi-order accepted route must include any intervening stop in ETA.
   // The route is an explicitly approximate geographic plan.
   if (env.ENABLE_ROUTE_BATCHING) {
     const orders = await riderRouteOrders(order.assigned_rider_id);
-    if (orders.length === 2 && orders.every(o => o !== null)) {
+    if (orders.length >= 2 && orders.every(o => o !== null)) {
       const plan = planAcceptedRoute(riderLocation, orders as RouteOrder[]);
       const dropoff = plan.stops.find(s => s.order_id === order.id && s.action === "DROPOFF");
       const pickup = plan.stops.find(s => s.order_id === order.id && s.action === "PICKUP");
@@ -239,7 +241,13 @@ export async function getTrackingSnapshot(
     eta_status: eta.status,
     eta_breakdown: eta.breakdown,
     observed_at: new Date().toISOString(),
-    ...(actor.role === "customer" && actor.sid ? { delivery_request: order.delivery_request } : {}),
+    ...(actor.role === "customer" && actor.sid ? {
+      delivery_request: order.delivery_request,
+      pickup_location: order.pickup_latitude !== null && order.pickup_longitude !== null
+        ? { latitude: order.pickup_latitude, longitude: order.pickup_longitude } : null,
+      delivery_location: order.delivery_latitude !== null && order.delivery_longitude !== null
+        ? { latitude: order.delivery_latitude, longitude: order.delivery_longitude } : null,
+    } : {}),
   };
 }
 

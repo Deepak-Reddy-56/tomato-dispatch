@@ -50,14 +50,27 @@ try {
   // Exercise manual controls to inspect a genuinely assigned route before
   // driving. The single-click Run demo action reuses the same phases.
   await page.getByRole("button", { name: "Create orders" }).click();
-  await page.getByText("Two unpaid orders created.", { exact: false }).waitFor({ timeout: 30000 });
+  await page.getByText("2 unpaid orders created.", { exact: false }).waitFor({ timeout: 30000 });
   await page.getByRole("button", { name: "Pay & prepare" }).click();
-  await page.getByText("Both orders are READY.", { exact: false }).waitFor({ timeout: 30000 });
+  await page.getByText("Orders are READY.", { exact: false }).waitFor({ timeout: 30000 });
   await page.getByRole("button", { name: "Accept offers" }).click();
-  await page.getByText("Both orders accepted.", { exact: false }).waitFor({ timeout: 85000 });
+  await page.getByText("All orders accepted.", { exact: false }).waitFor({ timeout: 85000 });
   await page.waitForFunction(() => document.getElementById("metric-capacity").textContent === "2 / 2", null, { timeout: 20000 });
   assert.equal(await page.locator("#stops li").count(), 4);
   assert.match(await page.locator("#route-distance").innerText(), /km$/);
+  // The test does not consume the community tile server. Intercept tiles,
+  // check bounded requests, attribution and graceful offline fallback.
+  let tileRequests = 0;
+  await page.route("https://tile.openstreetmap.org/**", async route => {
+    tileRequests++;
+    assert.match(route.request().url(), /\/\d+\/\d+\/\d+\.png$/);
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Show street map" }).click();
+  await page.getByText("Street tiles partly unavailable", { exact: false }).waitFor();
+  assert.ok(tileRequests > 0 && tileRequests < 48);
+  assert.ok(await page.getByText("© OpenStreetMap contributors").isVisible());
+  await page.getByRole("button", { name: "Hide street map" }).click();
   await shot("desktop-assigned.png");
   await page.setViewportSize({ width: 390, height: 844 });
   await noOverflow();
@@ -66,7 +79,7 @@ try {
 
   // Resume demo runs all remaining legal stages using the backend route.
   await page.getByRole("button", { name: "Resume demo" }).click();
-  await page.getByText("Both deliveries confirmed by the order API.", { exact: false }).waitFor({ timeout: 90000 });
+  await page.getByText("All deliveries confirmed by the order API.", { exact: false }).waitFor({ timeout: 90000 });
   assert.equal(await page.locator("#metric-delivered").innerText(), "2");
   assert.equal(await page.locator("#metric-capacity").innerText(), "0 / 2");
   await page.getByRole("button", { name: "Where is my order?" }).click();
@@ -77,6 +90,14 @@ try {
   assert.ok(await page.getByText("This is an engineering evaluation", { exact: false }).isVisible());
   await noOverflow();
   await shot("desktop-complete.png");
+  await page.locator("#scenario").selectOption("fleet");
+  await page.getByRole("button", { name: "Run demo" }).click();
+  await page.waitForFunction(() => document.getElementById("metric-delivered").textContent === "6", null, { timeout: 150000 });
+  await page.getByText("All deliveries confirmed by the order API.", { exact: false }).waitFor({ timeout: 20000 });
+  assert.equal(await page.locator("#metric-delivered").innerText(), "6");
+  assert.equal(await page.locator("#metric-capacity").innerText(), "0 / 6");
+  assert.match(await page.locator("#rider-identity").innerText(), /3 simulated riders/);
+  await noOverflow();
   assert.deepEqual(failures, []);
   console.log(JSON.stringify({ result: "passed", orders: 2, delivered: 2, mobile_width: 390, browser_errors: failures.length }));
 } finally {

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f7f6f2">
-  <meta name="description" content="Run a real, simulated two-order delivery through Tomato Live's dispatch API, watch rider tracking, and inspect capacity and route decisions.">
+  <meta name="description" content="Run a real, simulated multi-order delivery through Tomato Live's dispatch API, watch rider tracking, and inspect capacity and route decisions.">
   <meta name="robots" content="noindex,nofollow">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Tomato Live | Dispatch control room">
@@ -45,9 +45,12 @@
     <section class="hero" aria-labelledby="page-title">
       <div>
         <h1 id="page-title">Dispatch control room<span class="brand-dot">.</span></h1>
-        <p>Follow two orders from payment to delivery through the live backend. <a class="text-link" href="/app/">Open the role-based application ↗</a></p>
+        <p>Follow orders from payment to delivery through the live backend. <a class="text-link" href="/app/">Open the role-based application ↗</a></p>
       </div>
       <div class="hero-actions">
+        <label class="scenario-label" for="scenario">Scenario
+          <select id="scenario"><option value="pair">2 orders · 1 rider</option><option value="batch">5 orders · 1 rider</option><option value="fleet">6 orders · 3 riders</option></select>
+        </label>
         <button id="start" class="button secondary">Create orders</button>
         <button id="run" class="button primary">Run demo <span aria-hidden="true">→</span></button>
       </div>
@@ -60,12 +63,17 @@
     </section>
     <section class="workspace" aria-label="Dispatch and tracking">
       <article class="panel routes" id="route">
-        <div class="panel-head"><div><h2>Live route</h2><p>Actual coordinates · geographic schematic</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
+        <div class="panel-head"><div><h2>Live route</h2><p>Actual confirmed coordinates · simulated movements</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
         <div class="map-wrap">
-          <canvas id="map" role="img" aria-label="Schematic route preview. Rider, pickup and delivery positions are summarized below."></canvas>
+          <canvas id="map" role="img" aria-label="Live map of simulated riders and actual backend pickup and delivery coordinates."></canvas>
           <div id="map-placeholder" class="map-empty"><span class="map-symbol" aria-hidden="true">↝</span><strong>No active route</strong><span>Create orders to initialize a simulated rider.</span></div>
           <div class="map-status"><span class="indicator" aria-hidden="true"></span><span id="stream-status">Awaiting session</span></div>
           <div class="map-key" aria-label="Route legend"><span><i class="green"></i> Rider</span><span><i class="red"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
+        </div>
+        <div class="map-controls">
+          <button id="street-map" class="button secondary" aria-pressed="false" disabled>Show street map</button>
+          <small id="map-mode">Geographic preview · street map off</small>
+          <a id="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" hidden>© OpenStreetMap contributors</a>
         </div>
         <div class="route-summary">
           <div><span class="label-text">Assigned rider</span><strong id="rider-identity">—</strong></div>

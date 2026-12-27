@@ -1,7 +1,6 @@
 /**
- * Small, deterministic pickup/dropoff planner. Enumerate every precedence-
- * respecting route for up to two orders, using geographic distance, not
- * external routing calls inside dispatch transactions.
+ * Deterministic geographic planner: exact for up to two orders, bounded
+ * nearest-eligible-stop heuristic for larger batches. No network calls.
  */
 export type Point = { latitude: number; longitude: number };
 export type RouteOrder = { id: string; pickup: Point | null; dropoff: Point };
@@ -17,7 +16,6 @@ export function distanceKm(a: Point, b: Point): number {
 }
 
 function routes(origin: Point, orders: RouteOrder[]): RoutePlan[] {
-  if (orders.length > 2) throw new Error("Route planner supports at most two orders");
   const candidates: RoutePlan[] = [];
   const visit = (at: Point, picked: Set<string>, delivered: Set<string>, stops: RouteStop[], total: number) => {
     if (delivered.size === orders.length) {
@@ -39,17 +37,44 @@ function routes(origin: Point, orders: RouteOrder[]): RoutePlan[] {
   return candidates.sort((a, b) => a.distance_km - b.distance_km);
 }
 
-export function shortestRoute(origin: Point, orders: RouteOrder[]): RoutePlan {
-  return routes(origin, orders)[0];
+function greedyRoute(origin: Point, orders: RouteOrder[]): RoutePlan {
+  const pending = orders.map(order => ({ order, picked: order.pickup === null }));
+  const stops: RouteStop[] = [];
+  let at = origin, total = 0;
+  while (pending.length) {
+    let best = 0, bestKm = Infinity;
+    for (let index = 0; index < pending.length; index++) {
+      const { order, picked } = pending[index];
+      const km = distanceKm(at, picked ? order.dropoff : order.pickup!);
+      if (km < bestKm) { best = index; bestKm = km; }
+    }
+    const { order, picked } = pending[best];
+    at = picked ? order.dropoff : order.pickup!;
+    total += bestKm;
+    stops.push({ ...at, order_id: order.id, action: picked ? "DROPOFF" : "PICKUP", cumulative_km: total });
+    if (picked) pending.splice(best, 1);
+    else pending[best].picked = true;
+  }
+  return { distance_km: total, stops };
 }
 
-/** Reject a batch unless both orders' dropoffs stay within a bounded detour
+export function shortestRoute(origin: Point, orders: RouteOrder[]): RoutePlan {
+  return orders.length <= 2 ? routes(origin, orders)[0] : greedyRoute(origin, orders);
+}
+
+/** Reject a batch unless all orders' dropoffs stay within a bounded detour
  * and sharing saves at least 100 m of estimated travel vs separate trips.
  * This is a bounded geographic heuristic, not road/traffic optimization. */
 export function compatibleBatch(origin: Point, existing: RouteOrder, incoming: RouteOrder): RoutePlan | null {
-  const baseline = new Map([existing, incoming].map(o => [o.id, shortestRoute(origin, [o]).distance_km]));
+  return compatibleRouteBatch(origin, [existing], incoming);
+}
+
+export function compatibleRouteBatch(origin: Point, existing: RouteOrder[], incoming: RouteOrder): RoutePlan | null {
+  const orders = [...existing, incoming];
+  const baseline = new Map(orders.map(o => [o.id, shortestRoute(origin, [o]).distance_km]));
   const separate = [...baseline.values()].reduce((a, b) => a + b, 0);
-  return routes(origin, [existing, incoming]).find(plan =>
+  const candidates = orders.length <= 2 ? routes(origin, orders) : [greedyRoute(origin, orders)];
+  return candidates.find(plan =>
     separate - plan.distance_km >= 0.1 &&
     plan.stops.filter(s => s.action === "DROPOFF").every(stop => {
       const direct = baseline.get(stop.order_id)!;

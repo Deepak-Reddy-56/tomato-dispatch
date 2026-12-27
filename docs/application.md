@@ -12,7 +12,7 @@ authorization boundary: API role and ownership checks remain authoritative.
   `account_credentials` rows connect a real sign-in to that actor; evaluation
   actors never gain credentials or application account access.
 - `POST /api/auth/register` accepts customer (default), rider or restaurant
-  registrations when explicitly enabled. Riders receive capacity two and customers
+  registrations when explicitly enabled. Riders start with capacity two and customers
   and riders receive ordinary password sessions. Restaurants receive a pending
   approval record, **not** an access token or refresh cookie. Only an authenticated
   application admin can approve them. Approval uses an atomic conditional update
@@ -95,7 +95,7 @@ Use a new strong password. The command outputs only the new account UUID,
 role and email. It never updates or resets an existing account. For local
 development the same JSON can be piped privately to
 `node dist/modules/accounts/provisionCli.js` after build and migration.
-The CLI also supports customer, restaurant and rider, with rider capacity 1–2.
+The CLI also supports customer, restaurant and rider, with rider capacity 1–10.
 
 ### Enroll an existing or new administrator
 
@@ -285,3 +285,7 @@ The receipt page is available for a customer's own paid orders only. It uses imm
 Customers open the floating Ask Tomato button to ask about deals, dish names and item budgets, or select their own order from Your orders or Support for live status and delay support. The answer returns a small current catalog result set, not invented recommendations or a full shopping cart. Restaurants open the same lightweight chat button for actual charts, top items by units or revenue, ordering hours and discount price scenarios. The existing Sales analytics page remains available. The chat is minimized by default, closes on task navigation, and retains its latest response only in the current signed-in workspace. All sale figures exclude unpaid, undelivered and evaluator orders. The exact period includes the partial current day (IST). Proposed discounts must be reviewed and published manually in Promotions.
 
 Only the authenticated application role can use its own assistant. Strict request schemas reject extra fields, including attempted tenant overrides. The optional model sees an allowlisted task-word projection (not the original free-form question or any retrieved records), chooses an enumerated tool without parameters, and never authors factual business responses. All values and scopes are server-selected, validated and read via parameterized queries. Obvious malicious requests receive a refusal; unknown provider tools, nonempty arguments, invalid responses and quota/deadline failures fall back to local mode. No stored conversation history or autonomous writes. Users should not enter sensitive information. Provider credentials are private, never included in the client bundle. See the [README](../README.md#activate-the-optional-open-weight-model) for activation and limits. Unit tests exercise malicious provider replies; integration tests exercise tenant separation, invalid fields, order ownership, availability, price and discount evidence; the browser smoke checks both role views. Live inference must be verified separately with the configured provider.
+
+### Rider shift and live map
+On **Shift**, set your carrying limit from 1 to 10 orders. It persists until changed; no midnight reset can silently strand an active delivery. A reduction below the number of assigned orders plus pending offers is rejected. Only your authenticated rider account can read or change this limit. The app displays accepted and reserved loads separately.
+On **Orders → tracking** customers see a scooter marker tied to actual SSE rider locations, restaurant pickup (before pickup), their own dropoff, and ETA. A stale or completed stream never presents a fresh rider location. The rider **Route** view shows planned stops. Both views have an optional **Show street map** button that loads attributed OpenStreetMap tiles, with the geographic preview still available if tiles fail. No Google key or additional dependency is required. The map does not calculate navigation or claim live traffic.

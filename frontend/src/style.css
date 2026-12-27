@@ -439,3 +439,11 @@ html { scroll-behavior: smooth; }
 .insight-bars meter::-webkit-meter-optimum-value { background:var(--green); border-radius:6px; }
 .assistant-previews article { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:12px 0; border-bottom:1px solid var(--border); }
 .assistant-previews article > div { min-width:0; }
+
+.live-map { overflow: hidden; border: 1px solid var(--line, #dce0d8); border-radius: 16px; background: #fff; margin-block: 14px; }
+.live-map-toolbar, .live-map-footer { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; padding: 12px 14px; }
+.live-map canvas { width: 100%; height: clamp(240px, 46vw, 390px); display: block; background: #e9eee7; }
+.live-map-footer { font-size: .78rem; }
+.live-map > small { display: block; padding: 0 14px 12px; }
+.capacity-form { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-block: 12px; }
+.capacity-form select { max-width: 120px; }

@@ -1,8 +1,108 @@
-// Render real coordinates in a stable, aspect-correct schematic; deliberately
-// no invented road geometry, map tiles, routing service or tracking pixels.
-export function drawRoute(canvas, { origin, rider, orders = [], stops = [], delivered = new Set() }) {
-  const width = Math.max(1, canvas.clientWidth);
-  const height = Math.max(1, canvas.clientHeight);
+// Shared lightweight renderer for authenticated tracking and the synthetic
+// control room. Street tiles are opt-in; the coordinate overlay works offline.
+const TILE = 256;
+const MAX_LAT = 85.05112878;
+const canvases = new WeakMap();
+
+export function project(point, zoom) {
+  const size = TILE * 2 ** zoom;
+  const lat = Math.max(-MAX_LAT, Math.min(MAX_LAT, point.latitude)) * Math.PI / 180;
+  return { x: (point.longitude + 180) / 360 * size,
+    y: (1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2 * size };
+}
+
+function viewport(points, width, height) {
+  const projected = points.map(point => project(point, 0));
+  const xs = projected.map(p => p.x), ys = projected.map(p => p.y);
+  const x1 = Math.min(...xs), x2 = Math.max(...xs);
+  const y1 = Math.min(...ys), y2 = Math.max(...ys);
+  // Tomato runs within one city; the fit uses ordinary Web Mercator bounds.
+  const zoom = Math.max(1, Math.min(16, Math.floor(Math.log2(Math.min(
+    Math.max(32, width - 100) / Math.max(x2 - x1, 0.0001),
+    Math.max(32, height - 100) / Math.max(y2 - y1, 0.0001),
+  )))));
+  const factor = 2 ** zoom;
+  return { zoom, left: (x1 + x2) / 2 * factor - width / 2,
+    top: (y1 + y2) / 2 * factor - height / 2 };
+}
+
+function schedule(canvas, state) {
+  if (!canvas.isConnected || state.frame) return;
+  state.frame = requestAnimationFrame(() => {
+    state.frame = 0;
+    if (canvas.isConnected && state.last) drawRoute(canvas, state.last);
+  });
+}
+
+// Display transitions only between two acknowledged samples, never predict
+// future location. Reduced-motion users get the exact new sample immediately.
+function animatedPosition(canvas, state, key, point) {
+  const now = performance.now();
+  const previous = state.markers.get(key);
+  if (!previous || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    state.markers.set(key, { from: point, to: point, at: now });
+    return point;
+  }
+  const t = Math.min(1, (now - previous.at) / 650);
+  const current = { latitude: previous.from.latitude + (previous.to.latitude - previous.from.latitude) * t,
+    longitude: previous.from.longitude + (previous.to.longitude - previous.from.longitude) * t };
+  if (previous.to.latitude !== point.latitude || previous.to.longitude !== point.longitude) {
+    state.markers.set(key, { from: current, to: point, at: now });
+    schedule(canvas, state);
+  } else if (t < 1) schedule(canvas, state);
+  return current;
+}
+
+function drawTiles(ctx, width, height, view, state, canvas) {
+  const { zoom, left, top } = view;
+  const count = 2 ** zoom;
+  const visible = new Set();
+  let loaded = 0, total = 0, failed = 0;
+  for (let y = Math.floor(top / TILE); y <= Math.floor((top + height - 1) / TILE); y++) {
+    if (y < 0 || y >= count) continue;
+    for (let x = Math.floor(left / TILE); x <= Math.floor((left + width - 1) / TILE); x++) {
+      const wrapped = ((x % count) + count) % count;
+      const key = `${zoom}/${wrapped}/${y}`;
+      visible.add(key); total++;
+      let tile = state.tiles.get(key);
+      if (!tile) {
+        const image = new Image();
+        // The site's global policy remains no-referrer. Only this public
+        // tile request sends the site origin, as required by OSM's policy.
+        image.referrerPolicy = "strict-origin-when-cross-origin";
+        tile = { image, status: "loading" };
+        state.tiles.set(key, tile);
+        const complete = status => {
+          tile.status = status;
+          if (state.last?.streetMap) schedule(canvas, state);
+        };
+        image.onload = () => complete("loaded");
+        image.onerror = () => complete("failed");
+        image.src = `https://tile.openstreetmap.org/${key}.png`;
+      }
+      if (tile.status === "loaded") {
+        ctx.drawImage(tile.image, x * TILE - left, y * TILE - top, TILE + .5, TILE + .5);
+        loaded++;
+      } else if (tile.status === "failed") failed++;
+    }
+  }
+  // Keep a bounded in-memory working set; ordinary HTTP caching is respected.
+  for (const key of state.tiles.keys()) {
+    if (state.tiles.size <= 48) break;
+    if (!visible.has(key)) state.tiles.delete(key);
+  }
+  return failed ? "Street tiles partly unavailable; live coordinates remain visible."
+    : loaded === total && total ? "Street map · actual GPS coordinates"
+    : "Loading street map…";
+}
+
+export function drawRoute(canvas, options) {
+  const { origin, rider, riders = [], orders = [], stops = [], delivered = new Set(), streetMap = false, onMapStatus } = options;
+  let state = canvases.get(canvas);
+  if (!state) { state = { tiles: new Map(), markers: new Map(), last: null, frame: 0 }; canvases.set(canvas, state); }
+  state.last = options;
+  const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+  if (width < 2 || height < 2) return;
   const scale = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
@@ -11,58 +111,64 @@ export function drawRoute(canvas, { origin, rider, orders = [], stops = [], deli
   ctx.scale(scale, scale);
   ctx.fillStyle = "#e9eee7";
   ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = "#d8e0d6";
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = "#d8e0d6"; ctx.lineWidth = 1;
   for (let x = 12; x < width; x += 28) {
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
   }
   for (let y = 12; y < height; y += 28) {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
   }
-  if (!origin) return;
-
-  const points = [origin, ...orders.map(o => o.dropoff), ...stops];
-  const longitudeScale = Math.cos(origin.latitude * Math.PI / 180);
-  const projected = p => ({ x: p.longitude * longitudeScale, y: p.latitude });
-  const bounds = points.map(projected);
-  const xs = bounds.map(p => p.x), ys = bounds.map(p => p.y);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const margin = Math.min(width * .15, 75);
-  const drawingWidth = Math.max(10, width - margin * 2), drawingHeight = Math.max(10, height - 120);
-  const factor = Math.min(drawingWidth / Math.max(maxX - minX, .003), drawingHeight / Math.max(maxY - minY, .003));
-  const centerX = (minX + maxX) / 2, centerY = (minY + maxY) / 2;
-  const xy = p => {
-    const q = projected(p);
-    return [width / 2 + (q.x - centerX) * factor, height / 2 - (q.y - centerY) * factor];
+  const points = [origin, rider, ...riders.map(r => r.point), ...orders.map(o => o.dropoff), ...stops].filter(Boolean);
+  if (!points.length) return;
+  // Keep the view stable as riders move inside the city/route envelope.
+  const view = viewport(points, width, height);
+  if (streetMap) onMapStatus?.(drawTiles(ctx, width, height, view, state, canvas));
+  else onMapStatus?.("Geographic preview · street map off");
+  const xy = point => {
+    const p = project(point, view.zoom);
+    return [p.x - view.left, p.y - view.top];
   };
-
   if (rider && stops.length) {
-    ctx.beginPath();
-    ctx.moveTo(...xy(rider));
+    ctx.beginPath(); ctx.moveTo(...xy(rider));
     for (const stop of stops) ctx.lineTo(...xy(stop));
-    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 7; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
-    ctx.strokeStyle = "#28754f"; ctx.lineWidth = 3; ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 6; ctx.lineJoin = "round"; ctx.stroke();
+    ctx.strokeStyle = "#28754f"; ctx.lineWidth = 3; ctx.setLineDash([7, 6]); ctx.stroke(); ctx.setLineDash([]);
   }
-
-  function marker(point, color, label, labelBelow = false, radius = 8) {
-    const [x, y] = xy(point);
-    ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();
+  function label(x, y, text, below) {
     ctx.font = "650 11px system-ui"; ctx.textAlign = "center";
-    const labelWidth = Math.min(width - 12, ctx.measureText(label).width + 14);
-    const labelX = Math.max(labelWidth / 2 + 4, Math.min(width - labelWidth / 2 - 4, x));
-    const labelY = labelBelow ? y + 22 : y - 19;
-    ctx.fillStyle = "#fff"; ctx.fillRect(labelX - labelWidth / 2, labelY - 11, labelWidth, 18);
-    ctx.fillStyle = "#283d2f"; ctx.fillText(label, labelX, labelY + 1);
+    const w = Math.min(width - 12, ctx.measureText(text).width + 14);
+    const lx = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, x));
+    const ly = below ? y + 26 : y - 24;
+    ctx.fillStyle = "#fff"; ctx.fillRect(lx - w / 2, ly - 11, w, 18);
+    ctx.fillStyle = "#283d2f"; ctx.fillText(text, lx, ly + 1);
   }
-  marker(origin, "#cc432e", "Pickup", true);
-  orders.forEach((order, index) => {
-    marker(order.dropoff, delivered.has(order.id) ? "#8a9e91" : "#2555a9",
-      delivered.has(order.id) ? `Drop ${index + 1} ✓` : `Drop ${index + 1}`, index === 0);
-  });
-  if (rider) {
-    const [x, y] = xy(rider);
-    ctx.beginPath(); ctx.arc(x, y, 15, 0, 2 * Math.PI); ctx.fillStyle = "#21674725"; ctx.fill();
-    marker(rider, "#216747", "Rider", false, 10);
+  function marker(point, color, text, below = false) {
+    const [x, y] = xy(point);
+    ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();
+    label(x, y, text, below);
   }
+  // Original compact scooter glyph, not a third-party brand or asset.
+  function scooter(point, text) {
+    const [x, y] = xy(point);
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = "#21674722"; ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#176448"; ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+    for (const wheel of [-7, 7]) {
+      ctx.beginPath(); ctx.arc(wheel, 5, 3, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(-7, 5); ctx.lineTo(-3, -1); ctx.lineTo(3, -1);
+    ctx.lineTo(7, 5); ctx.moveTo(7, 5); ctx.lineTo(4, -7); ctx.lineTo(1, -7);
+    ctx.moveTo(-7, -2); ctx.lineTo(-2, -2); ctx.stroke(); ctx.restore();
+    label(x, y, text, false);
+  }
+  if (origin) marker(origin, "#cc432e", "Pickup", true);
+  orders.forEach((order, index) => marker(order.dropoff,
+    delivered.has(order.id) ? "#8a9e91" : "#2555a9",
+    order.label ?? (delivered.has(order.id) ? `Drop ${index + 1} ✓` : `Drop ${index + 1}`), index === 0));
+  const visibleRiders = rider ? [{ point: rider, label: "Rider" }] : riders;
+  const keys = new Set(visibleRiders.map(marker => marker.label));
+  for (const key of state.markers.keys()) if (!keys.has(key)) state.markers.delete(key);
+  visibleRiders.forEach(({ point, label: name }) => scooter(animatedPosition(canvas, state, name, point), name));
 }

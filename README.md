@@ -41,9 +41,9 @@ These are accelerated synthetic deliveries, not real-world travel times, an eigh
 | M4 — async dispatch | Durable PostgreSQL outbox, nearest candidates, 30-second offers, atomic capacity reservations |
 | M5 — live tracking | Authenticated SSE, rider coordinates, refreshed route or approximate ETA |
 | M6 — signed payment | Raw-body HMAC-SHA256, timestamp check, replay protection, amount verification |
-| M7 — grounded support | Authorized read-only tools, deterministic answers, delay classification; external model mode optional and not yet enabled live |
+| M7 — grounded support | Authorized read-only tools, deterministic answers, delay classification; optional external model mode; operator smoke verified model mode on Azure |
 | G1 / G2 | Concurrency integration tests and default 200-order / 100-moving-rider simulator |
-| Bonus | Two-order route-aware batching, surge-aware dispatch and Redis-backed rate limits |
+| Bonus | Multi-order route-aware batching, surge-aware dispatch and Redis-backed rate limits |
 
 ## Run locally
 
@@ -101,10 +101,10 @@ flowchart LR
 
 - **PostgreSQL is authoritative** for orders, payments, capacity reservations and offer history. A READY transition and durable dispatch-outbox insertion commit together. No dispatch work occurs inside the status HTTP request.
 - The worker polls every 250 ms by default with bounded parallelism (configurable with `DISPATCH_POLL_MS`). Multiple workers can discover the same job safely: order locks use `FOR UPDATE SKIP LOCKED`, and all order mutations take the order lock first.
-- A pending offer reserves one unit of rider capacity. A rider-row lock serializes reservations and acceptance across *different* orders. Capacity is active assignments (READY or PICKED_UP) plus unexpired pending offers. Partial unique indexes enforce one pending and one accepted offer per order. Delivered/cancelled orders release capacity.
+- A pending offer reserves one unit of rider capacity. Application riders select a persistent carrying limit from 1–10 in the shift dashboard (default 2); they may change it at any time, including each new shift. The same rider-row lock rejects reductions below active + reserved commitments with HTTP 409. Evaluator capacities remain 1–100. A rider-row lock serializes reservations and acceptance across *different* orders. Capacity is active assignments (READY or PICKED_UP) plus unexpired pending offers. Partial unique indexes enforce one pending and one accepted offer per order. Delivered/cancelled orders release capacity.
 - Nearest-first Redis GEO discovery starts at 2 km and expands to 20 km. Contended rider rows may be skipped in favor of another eligible rider. Each offer expires after 30 seconds; database wall time is rechecked after lock acquisition. Late accepts return 409, not a duplicate assignment. Declines/expiry trigger reoffer; a 60-second cooldown avoids repeatedly targeting the same rider.
 - Rider pings write only Redis: GEO, a 60-second online key, last-seen sorted set and location invalidation are updated atomically. An atomic sweep removes stale GEO members. No relational query is made per ping. Tracking refreshes from authoritative state on invalidation and every 15 seconds, so Pub/Sub loss is recoverable. One subscriber per API process, not per connection. Slow consumers are disconnected.
-- For optional route-aware batching, the worker enumerates the possible pickup-before-dropoff sequences for two commitments. A second offer requires at least 100 m estimated savings over separate trips and bounded detour for both orders; the check happens under the same rider lock and includes pending reservations. This is a geographic two-order heuristic, not global road-network optimization.
+- For optional route-aware batching, the worker enumerates pickup-before-dropoff sequences for up to two commitments, and uses a deterministic nearest-eligible-stop heuristic (quadratic, not factorial) above two. An additional offer requires at least 100 m estimated savings over separate trips and bounded detour for every committed order; the check uses the same rider lock and includes pending reservations. This can reject a feasible but non-greedy route. It is a geographic heuristic, not global road-network optimization.
 - Optional surge-aware dispatch samples up to 100 due jobs across 16 coarse geographic zones and counts online available slots among up to 100 nearby riders per zone. Pressure of 2 or 4 widens the initial search to 5 or 10 km, respectively. Jobs aged 30 s retain priority. Sampling failures fall back to normal dispatch. No surge pricing or demand forecasts are implied.
 - Route ETA for a shared rider includes intervening route stops. Single-order route ETA uses a configured private OSRM-compatible router (cached); otherwise a distance-based estimate with a 1.3 detour factor and 25 km/h assumed speed is labeled `approximate`. No external routing provider is configured by default. ETA is unavailable when assignment/coordinates/freshness are missing. It is not a traffic forecast.
 
@@ -120,7 +120,9 @@ HS256 JWT in `Authorization: Bearer TOKEN` for protected endpoints; production t
 | GET /api/restaurants/:id/menu | Discover actual menu item IDs |
 | PUT /api/restaurants/:id/location | Restaurant pickup coordinates |
 | POST /api/riders/:id/location | Own rider position |
-| GET /api/riders/:id/route | Own rider; current two-order route estimate |
+| GET /api/riders/:id/route | Own rider; current multi-order route estimate |
+| GET /api/riders/:id/capacity | Own application rider; capacity, active, reserved, available slots |
+| PATCH /api/riders/:id/capacity | Own application rider; `{"capacity":5}`; 1–10, rejects reduction below live load |
 | GET /api/riders/:id/offers | Own pending offers |
 | POST /api/riders/:id/offers/:offerId/accept | Own live offer |
 | POST /api/riders/:id/offers/:offerId/decline | Own live offer |
@@ -219,6 +221,7 @@ With local disposable PostgreSQL/Redis and evaluation hooks enabled:
 ```sh
 npm run simulate
 # CI workload: SIM_ORDERS=300 SIM_RIDERS=100 npm run simulate
+# Optional larger rider limit: SIM_RIDER_CAPACITY=5 npm run simulate
 ```
 
 Defaults to 200 orders and 100 moving riders; creates actual HTTP orders, signs mock payments, advances statuses, polls/accepts offers, and completes deliveries to release capacity. Checks pending capacity, duplicate acceptance, delivery count and persistent accepted-offer uniqueness, reports p95 dispatch time and cleans up data. This is a synthetic workload, not real-city latency evidence. The existing `npm run loadtest` measures order creation only.
@@ -257,9 +260,9 @@ Visit `/app/` for the role-based React application. Provision the first admin pr
 
 The Azure Compose profile enables `ENABLE_ROUTE_BATCHING=true` and `ENABLE_SURGE_DISPATCH=true`. The normal application defaults both to false so mandatory nearest-rider behavior can be tested independently. Override either flag in the VM's private environment file and recreate the API container to roll back that policy.
 
-Open the evaluation root URL and choose **Run demo** for an automated end-to-end session, or **Create orders** to step through signed mock payments, asynchronous rider offers and simulated route movement yourself. The browser creates two synthetic orders and one rider with capacity two, reads the rider's actual offers and backend route, and subscribes to each customer's authenticated SSE stream. Accept promptly; offers expire after 30 seconds.
+Open the evaluation root URL and choose **Run demo** for an automated end-to-end session, or **Create orders** to step through signed mock payments, asynchronous rider offers and simulated route movement yourself. Choose **2 orders / 1 rider**, **5 orders / 1 rider**, or **6 orders / 3 riders**. The browser creates synthetic actors, reads each rider’s actual offers and backend route, and subscribes to each customer’s authenticated SSE stream. Accept promptly; offers expire after 30 seconds.
 
-The responsive console displays order lifecycle states, accepted active capacity, pending offer expiry timestamps, backend-planned stops, rider coordinates, ETA, the current dispatch-pressure sample and the actual grounded support response. The map is an explicitly geographic schematic, not a road map; rider movement and payments are simulated. The dispatch metric is the mean client READY-to-accept measurement for session orders (including any manual delay). Browser-observed HTTP P95 uses the most recent 200 measured JSON API calls in the session, excluding readiness/policy polling; it is not backend P95 or fleet telemetry. Historical benchmark evidence is separate.
+The responsive console displays order lifecycle states, accepted active capacity, pending offer expiry timestamps, backend-planned stops, rider coordinates, ETA, the current dispatch-pressure sample and the actual grounded support response. An original scooter marker moves between confirmed synthetic GPS updates. Select **Show street map** to load visible OpenStreetMap tiles with attribution, or leave the no-network geographic preview enabled. Customer tracking and rider route pages use the same renderer with actual authenticated rider positions; customer snapshots expose only their own order’s pickup/dropoff coordinates. The tile service receives the approximate viewport and browser IP (no order IDs or authentication tokens); it is best-effort and intended only for modest evaluation traffic. Full-volume simulator/load tests do not load tiles. Routing and ETA are unchanged by the tile layer, and dashed route legs are geographic estimates, not road navigation. Production deployments should use a contracted or self-hosted tile service; see [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/). Google Maps normal API usage requires billing setup; no Google API key is needed here. Rider movement and payments in the control room are simulated. The dispatch metric is the mean client READY-to-accept measurement for session orders (including any manual delay). Browser-observed HTTP P95 uses the most recent 200 measured JSON API calls in the session, excluding readiness/policy polling; it is not backend P95 or fleet telemetry. Historical benchmark evidence is separate.
 
 Tokens stay in browser memory. No real customer details, third-party analytics, tracking cookies, external map tiles or real payments are used; synthetic fixtures remain in the isolated database. The dashboard and its static assets are absent when evaluation hooks are disabled. See the [readiness checklist](docs/readiness.md) for design, accessibility, privacy and operational scope.
 
@@ -306,12 +309,12 @@ The isolated local HTTPS stack must already be running. Never point this test at
 
 ## Scope and trade-offs
 
-Capacity-aware route batching, surge-aware dispatch and Redis-backed endpoint rate limits are included. The two-order route planner optimizes geographic distance within the stated constraints, not road-network traffic or global rider scheduling. No claim is made of surge prediction, production payment settlement/refunds, or a 50,000-order/day production SLA without real infrastructure and endurance measurements.
+Capacity-aware route batching, surge-aware dispatch and Redis-backed endpoint rate limits are included. The bounded route planner estimates geographic distance within the stated constraints, not road-network traffic or global rider scheduling. No claim is made of surge prediction, production payment settlement/refunds, or a 50,000-order/day production SLA without real infrastructure and endurance measurements.
 
 ## AI usage log
 
 - Development assistance: architecture, code review, testing, documentation and interface design. Changes are reviewed and tested; generated code is not treated as inherently correct.
 - Original illustrative food photograph generated for the portal, optimized to WebP; no restaurant or menu item is misrepresented. See [DESIGN.md](DESIGN.md).
-- Runtime: grounded order-support tools have a deterministic local mode and an optional model configuration. No external AI key is committed. Rule-based restaurant analytics, expiring promotions, customer meal/deal recommendations and restaurant insights/discount scenarios are implemented. The optional hosted model is used only for bounded tool selection; provider credentials and live-model verification remain operator-managed. PR 14 and the assistant implementation used AI-assisted development and test drafting, with server authorization, SQL aggregates and pricing as the source of truth.
+- Runtime: grounded order-support tools have a deterministic local mode and an optional model configuration. No external AI key is committed. Rule-based restaurant analytics, expiring promotions, customer meal/deal recommendations and restaurant insights/discount scenarios are implemented. The optional hosted model is used only for bounded tool selection; provider credentials and live-model verification remain operator-managed. An operator-run Azure smoke reported model mode and tool get_order_status before this change; old benchmark measurements are not a claim of performance for the new variable-capacity scenarios. PR 14 and the assistant implementation used AI-assisted development and test drafting, with server authorization, SQL aggregates and pricing as the source of truth.
 
 UI redesign AI usage: Impeccable guidance informed navigation, motion, responsive layouts and states. Higgsfield was consulted and an image quote approved, but generation was blocked by zero available credits; the existing original illustrative brand photo is reused. No runtime generative image API or generated restaurant photos. The receipt animation was adapted from the user-provided printer example using CSS.

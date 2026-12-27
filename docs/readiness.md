@@ -22,7 +22,7 @@ practical checklists, not as mandatory features or a certification:
 | Backups | Private opt-in PostgreSQL backup script, restore into a separate disposable CI database, and optional nightly schedule instructions. No automatic deployment changes, offsite encryption or full disaster recovery guarantee. |
 | Engineering | Separate browser transport and schematic renderer, pinned Playwright dev dependency, SSE decoder/signature tests and real browser smoke in isolated Compose CI. Production installation remains dependency-light. |
 
-## Not applicable or deliberately deferred
+## Not applicable or deliberately deferred (public synthetic console)
 
 - No search box, user gallery or large result browsing exists in the demo:
   debounce, image lazy loading, WebP migration and API pagination should be
@@ -35,9 +35,7 @@ practical checklists, not as mandatory features or a certification:
   business details, refund policies or irrelevant consent banners merely to
   check a box. The evaluation data notice is not a production privacy policy
   or legal compliance representation.
-- No real road tiles, traffic data, external analytics, proprietary images,
-  copied UI, or third-party embeds. The schematic is based on actual
-  synthetic coordinates. Open Graph metadata targets the current public
+- Optional attributed OpenStreetMap tiles are loaded only on explicit activation; no traffic data, external analytics, proprietary images, or copied UI. The fallback schematic uses actual synthetic coordinates. Open Graph metadata targets the current public
   hostname; update it if the deployment hostname changes.
 - The single-VM evaluation is not a horizontally scaled production platform.
   Async queue and concurrency safety are already implemented; additional
@@ -45,8 +43,7 @@ practical checklists, not as mandatory features or a certification:
   collection, automated deployment rollbacks, provider circuit breakers,
   encrypted offsite backups and production monitoring require explicit
   infrastructure and policy decisions. Existing routing/model timeouts
-  and fallback are preserved. The AI provider remains disabled until the
-  operator configures and verifies it.
+  and fallback are preserved. AI provider configuration and verification remain operator-managed.
 - No automatic production or legal assurance is implied. Real launch would
   require a genuine identity/payments setup, applicable-law review, data
   retention/deletion and privacy policies, verified accessibility, threat

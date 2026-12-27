@@ -5,8 +5,9 @@ import { Errors } from "../../utils/errors.js";
 import type { PoolClient } from "pg";
 import { publishOrderTrackingUpdate } from "../orders/orderTrackingService.js";
 
-import { compatibleBatch, type RouteOrder } from "./routePlanner.js";
+import { compatibleRouteBatch, type RouteOrder } from "./routePlanner.js";
 import { riderRouteOrders, riderPosition } from "./riderRouteService.js";
+import { riderLoad } from "../riders/riderCapacityService.js";
 import { sampleSurge } from "./surgeService.js";
 import { orderZone, prioritizeDueOrders, surgeRadius, type DueOrder } from "./surgePolicy.js";
 
@@ -55,18 +56,6 @@ async function lockRider(client: PoolClient, riderId: string, skipLocked = false
     `SELECT r.capacity, EXISTS (SELECT 1 FROM account_credentials c WHERE c.actor_id=r.actor_id) AS application_rider
      FROM riders r WHERE r.actor_id = $1
      FOR UPDATE ${skipLocked ? "SKIP LOCKED" : ""}`,
-    [riderId],
-  );
-  return result.rows[0];
-}
-
-async function riderLoad(client: PoolClient, riderId: string) {
-  const result = await client.query<{ active: number; reserved: number }>(
-    `SELECT
-       (SELECT count(*)::int FROM orders WHERE assigned_rider_id = $1
-         AND status IN ('READY', 'PICKED_UP')) AS active,
-       (SELECT count(*)::int FROM dispatch_offers WHERE rider_id = $1
-         AND status = 'PENDING' AND expires_at > clock_timestamp()) AS reserved`,
     [riderId],
   );
   return result.rows[0];
@@ -134,16 +123,16 @@ async function reserveNearestRider(
       const load = await riderLoad(client, id);
       const currentLoad = load.active + load.reserved;
       if (currentLoad >= rider.capacity) continue;
-      // With batching enabled, a rider with one existing commitment is
-      // eligible only if the two-order route saves distance and is bounded.
+      // With batching enabled, all existing commitments must remain
+      // compatible with the incoming order and bounded detour.
       // Recheck under the existing rider lock; no new locks on other orders.
       if (env.ENABLE_ROUTE_BATCHING && currentLoad > 0) {
-        if (currentLoad !== 1 || !incoming) continue;
+        if (!incoming) continue;
         const [position, commitments] = await Promise.all([
           riderPosition(id), riderRouteOrders(id, true, client),
         ]);
-        if (!position || commitments.length !== 1 || !commitments[0]
-          || !compatibleBatch(position, commitments[0], incoming)) continue;
+        if (!position || commitments.length !== currentLoad || commitments.some(order => order === null)
+          || !compatibleRouteBatch(position, commitments as RouteOrder[], incoming)) continue;
       }
       const result = await client.query<OfferResult>(
         // Record wall time after acquiring the rider lock. The transaction
