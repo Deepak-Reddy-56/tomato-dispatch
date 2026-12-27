@@ -7,6 +7,7 @@ export type MapOptions = {
   stops?: GeoPoint[];
   delivered?: Set<string>;
   streetMap?: boolean;
+  sessionKey?: string;
   onMapStatus?: (status: string) => void;
 };
 export function project(point: GeoPoint, zoom: number): { x: number; y: number };

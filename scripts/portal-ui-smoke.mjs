@@ -294,10 +294,21 @@ try {
   await rider
     .getByRole("button", { name: "Confirm pickup" })
     .click({ timeout: 20000 });
+  // Actual portal positions never request third-party tiles before consent.
+  let portalTileRequests = 0;
+  await customer.route("https://tile.openstreetmap.org/**", async route => {
+    portalTileRequests++;
+    await route.abort();
+  });
+  const sprite = customer.waitForResponse(response =>
+    /\/app\/assets\/rider-marker-[^/]+\.webp$/.test(response.url()) &&
+    response.status() === 200 && response.headers()["content-type"]?.includes("image/webp"), { timeout: 20000 });
   await customer.getByRole("button", { name: "Open", exact: true }).click();
   await customer.getByRole("heading", { name: /Track order/ }).waitFor();
+  await sprite;
   await customer.getByRole("img", { name: /Rider position from the latest confirmed GPS update/ }).waitFor({ timeout: 20000 });
   assert.ok(await customer.getByRole("button", { name: "Show street map" }).isVisible());
+  assert.equal(portalTileRequests, 0, "Actual tracking must not request third-party tiles before explicit activation");
   // Playwright's stationary mock fix can age during the sold-out/restore steps.
   // Actually simulate arrival, and require a fresh accepted GPS ping before
   // requesting the proximity-checked handoff. Never bypass server validation.
