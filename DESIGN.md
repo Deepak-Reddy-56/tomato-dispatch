@@ -48,3 +48,16 @@ restaurant food images or partner verification. Display missing data honestly.
 - A single 50–54px bottom-right assistant button is available to customers and restaurants. The non-modal panel opens on demand, respects the mobile dock and sticky cart, minimizes when navigating, keeps the latest response in memory, and is excluded from printing. No new chat library, polling, or provider calls on open.
 
 - Live tracking and the control room share an original 3D-style helmeted courier on a red scooter with a delivery backpack (192 × 192 transparent WebP), a responsive canvas map, and clearly labeled pickup and dropoff points. Street tiles default on for synthetic demo sessions, remain opt-in for signed-in users, include attribution, and degrade to the coordinate preview; rider animation interpolates between confirmed locations and respects reduced-motion preferences. The synthetic console uses five bundled real-road corridors and solid road paths; replay preserves bends between acknowledged pings, without modifying real GPS or dispatch.
+
+
+## Evaluation walkthrough
+
+The default multi-rider demo places three restaurants and riders in distinct
+Bengaluru neighborhoods. A large map is the primary surface, with an all-zones
+view and one-click rider focus. Route colors match rider controls and compact
+order groups. Pickup/dropoff labels are visible in focused views rather than
+overloading the city overview. The walkthrough steps and verified session
+result panel are adjacent; planned stops/offers are expandable and diagnostics
+remain secondary. Keep viewport-fit and color labels redundant, preserve
+manual and automatic flows, and never substitute visual simulation for
+authenticated API results.

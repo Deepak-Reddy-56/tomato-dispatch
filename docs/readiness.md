@@ -48,3 +48,5 @@ practical checklists, not as mandatory features or a certification:
   require a genuine identity/payments setup, applicable-law review, data
   retention/deletion and privacy policies, verified accessibility, threat
   modeling and recovery/monitoring appropriate to its actual users and region.
+
+- Walkthrough defaults to three separated delivery zones with a city overview, per-rider focus and grouped order rows; the result panel verifies assignments and final paid/delivered states through authenticated HTTP reads, not a historical SQL audit.

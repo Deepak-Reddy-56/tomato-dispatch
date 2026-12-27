@@ -22,6 +22,36 @@ export function chooseDemoZone(previousName, random = Math.random) {
   return available[Math.min(available.length - 1, Math.floor(random() * available.length))];
 }
 
+// Keep the fleet visibly separated and locally dispatchable. Each zone has
+// its own restaurant and rider. Prefer fresh zones across consecutive runs.
+export function chooseFleetZones(count, previousNames = [], random = Math.random) {
+  const candidates = [];
+  const visit = (index, selected) => {
+    if (selected.length === count) { candidates.push(selected); return; }
+    for (let i = index; i < demoZones.length; i++) {
+      const zone = demoZones[i];
+      if (selected.every(other => pathLength([other.origin, zone.origin]) >= 6)) {
+        visit(i + 1, [...selected, zone]);
+      }
+    }
+  };
+  visit(0, []);
+  if (!candidates.length) throw new Error("No separated demo zones available.");
+  const fresh = zones => zones.filter(zone => !previousNames.includes(zone.name)).length;
+  const best = Math.max(...candidates.map(fresh));
+  const available = candidates.filter(zones => fresh(zones) === best);
+  return available[Math.min(available.length - 1, Math.floor(random() * available.length))];
+}
+
+// Spread two-order runs across the available delivery corridor rather than
+// putting the two pins on adjacent doorsteps. Larger batches remain nearby.
+export function demoDropoffs(zone, count) {
+  if (count < 1 || count > zone.dropoffs.length) throw new Error("Unsupported demo order count.");
+  if (count === 1) return [zone.dropoffs[0]];
+  return Array.from({ length: count }, (_, index) =>
+    zone.dropoffs[Math.round(index * (zone.dropoffs.length - 1) / (count - 1))]);
+}
+
 function betweenNodes(zone, from, to) {
   const result = [zone.locations[from]];
   for (let i = from; i !== to;) {

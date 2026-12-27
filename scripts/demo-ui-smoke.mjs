@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import sharp from "sharp";
 import { demoZones, roadPath } from "../public/demo-roads.js";
+import { pathLength } from "../public/route-map.js";
 
 if (process.env.CONFIRM_DEMO_UI_TEST !== "true") {
   throw new Error("Set CONFIRM_DEMO_UI_TEST=true for a disposable loopback stack.");
@@ -26,21 +27,33 @@ try {
   const context = await browser.newContext({ ignoreHTTPSErrors: base.protocol === "https:", viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
   const failures = [];
-  let activeZone, roadPings = 0, routingRequests = 0;
-  const zonesSeen = new Set();
+  let roadPings = 0, routingRequests = 0;
+  const zonesSeen = new Set(), actorZones = [], riderZones = new Map();
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.hostname === "routing.openstreetmap.de" || url.hostname === "router.project-osrm.org") routingRequests++;
     if (request.method() !== "POST") return;
     if (url.pathname === "/api/eval/actors") {
-      const { near } = request.postDataJSON();
-      activeZone = demoZones.find(zone => zone.origin.latitude === near.lat && zone.origin.longitude === near.lng);
-      if (!activeZone) failures.push("Demo pickup is not on a recorded road fixture");
-      else zonesSeen.add(activeZone.name);
+      const payload = request.postDataJSON();
+      const { near } = payload;
+      const zone = demoZones.find(zone => zone.origin.latitude === near.lat && zone.origin.longitude === near.lng);
+      if (payload.riders !== 1 || payload.restaurants !== 1) failures.push("Every demo zone must have one rider and one restaurant");
+      if (!zone) failures.push("Demo pickup is not on a recorded road fixture");
+      else { zonesSeen.add(zone.name); actorZones.push(zone); }
     } else if (/^\/api\/riders\/[^/]+\/location$/.test(url.pathname)) {
       try {
         const { lat, lng } = request.postDataJSON();
-        roadPath(activeZone, { latitude: lat, longitude: lng }, activeZone.origin);
+        const riderId = url.pathname.split("/")[3];
+        const point = { latitude: lat, longitude: lng };
+        let zone = riderZones.get(riderId);
+        if (!zone) {
+          zone = actorZones.find(candidate => {
+            try { roadPath(candidate, point, candidate.origin); return true; } catch { return false; }
+          });
+          if (!zone) throw new Error("Rider is not inside a created zone");
+          riderZones.set(riderId, zone);
+        }
+        roadPath(zone, point, zone.origin);
         roadPings++;
       } catch (error) { failures.push("Synthetic ping is not on a recorded road: " + error.message); }
     }
@@ -85,6 +98,8 @@ try {
 
   // Exercise manual controls to inspect a genuinely assigned route before
   // driving. The single-click Run demo action reuses the same phases.
+  assert.equal(await page.locator("#scenario").inputValue(), "fleet", "Walkthrough defaults to the separated fleet");
+  await page.locator("#scenario").selectOption("pair");
   await page.getByRole("button", { name: "Create orders" }).click();
   await page.getByText("2 unpaid orders created.", { exact: false }).waitFor({ timeout: 30000 });
   await page.getByRole("button", { name: "Pay & prepare" }).click();
@@ -115,6 +130,10 @@ try {
   await page.getByText("All deliveries confirmed by the order API.", { exact: false }).waitFor({ timeout: 90000 });
   assert.equal(await page.locator("#metric-delivered").innerText(), "2");
   assert.equal(await page.locator("#metric-capacity").innerText(), "0 / 2");
+  assert.equal(await page.locator("#results-state").innerText(), "Verified");
+  assert.equal(await page.locator("#result-assigned").innerText(), "2 / 2");
+  assert.equal(await page.locator("#result-delivered").innerText(), "2 / 2");
+  assert.equal(await page.locator("#result-load").innerText(), "2 / 2");
   await page.getByRole("button", { name: "Where is my order?" }).click();
   await page.waitForFunction(() => /get_order_status/.test(document.getElementById("support-mode").textContent), null, { timeout: 20000 });
   assert.match(await page.locator("#support-mode").innerText(), /Local|Model/);
@@ -128,17 +147,45 @@ try {
   await page.getByRole("button", { name: "Show street map" }).click();
   await page.getByRole("button", { name: "Run demo" }).click();
   await page.getByText("Street tiles partly unavailable", { exact: false }).waitFor({ timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById("result-assigned").textContent === "6 / 6", null, { timeout: 90000 });
+  assert.equal(await page.locator("#rider-focus .rider-choice").count(), 3);
+  assert.equal(await page.locator("#orders .order-group").count(), 3);
+  assert.equal(await page.locator("#map-title").innerText(), "Bengaluru · fleet overview");
+  await shot("fleet-overview.png");
+  const focus = page.locator("#rider-focus .rider-choice").first();
+  const area = await focus.locator(".rider-area").innerText();
+  await focus.click();
+  assert.equal(await focus.getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#map-title").innerText(), area + " · live route");
+  await shot("fleet-rider-focus.png");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noOverflow();
+  await shot("fleet-mobile-focus.png");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("button", { name: "All zones", exact: true }).click();
+  assert.equal(await page.locator("#map-title").innerText(), "Bengaluru · fleet overview");
   await page.waitForFunction(() => document.getElementById("metric-delivered").textContent === "6", null, { timeout: 150000 });
   await page.getByText("All deliveries confirmed by the order API.", { exact: false }).waitFor({ timeout: 20000 });
   assert.equal(await page.locator("#metric-delivered").innerText(), "6");
   assert.equal(await page.locator("#metric-capacity").innerText(), "0 / 6");
   assert.match(await page.locator("#rider-identity").innerText(), /3 simulated riders/);
+  assert.equal(await page.locator("#results-state").innerText(), "Verified");
+  assert.equal(await page.locator("#result-assigned").innerText(), "6 / 6");
+  assert.equal(await page.locator("#result-delivered").innerText(), "6 / 6");
+  assert.equal(await page.locator("#result-load").innerText(), "2 / 2");
+  assert.equal(await page.locator("#delivery-progress").getAttribute("value"), "6");
+  assert.equal(actorZones.length, 4, "Pair uses one location; fleet uses three");
+  assert.equal(riderZones.size, 4);
+  const fleetZones = actorZones.slice(1);
+  for (const a of fleetZones) for (const b of fleetZones) {
+    if (a !== b) assert.ok(pathLength([a.origin, b.origin]) >= 6, "Fleet zones must be visibly separated");
+  }
   await noOverflow();
   assert.ok(roadPings > 15, "Demo sent multiple road-following pings");
-  assert.equal(zonesSeen.size, 2, "Consecutive sessions use distinct road fixtures");
+  assert.equal(zonesSeen.size, 4, "Fleet selects three fresh locations after the pair scenario");
   assert.equal(routingRequests, 0, "Road replay is offline; no external routing requests");
   assert.deepEqual(failures, []);
-  console.log(JSON.stringify({ result: "passed", orders: 2, delivered: 2, mobile_width: 390, road_pings: roadPings, zones: zonesSeen.size, browser_errors: failures.length }));
+  console.log(JSON.stringify({ result: "passed", orders: 8, delivered: 8, mobile_width: 390, road_pings: roadPings, zones: zonesSeen.size, browser_errors: failures.length }));
 } finally {
   await browser.close();
 }
