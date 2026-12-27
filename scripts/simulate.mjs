@@ -16,6 +16,7 @@ function bounded(name, fallback, max) {
 }
 const count = bounded("SIM_ORDERS", 200, 1000);
 const riderCount = bounded("SIM_RIDERS", 100, 500);
+const riderCapacity = bounded("SIM_RIDER_CAPACITY", 2, 100);
 const { pool } = await import("../src/config/database.js");
 const { buildApp } = await import("../src/app.js");
 const { startDispatchOutboxWorker } = await import("../src/modules/dispatch/dispatchOutboxWorker.js");
@@ -64,13 +65,13 @@ async function parallel(items, concurrency, task) {
 try {
   actors = await request("/api/eval/actors", "POST", undefined, {
     riders: riderCount, restaurants: 10, customers: 20,
-    near: { lat: 12.97, lng: 77.59 }, rider_capacity: 2,
+    near: { lat: 12.97, lng: 77.59 }, rider_capacity: riderCapacity,
   });
   const menus = await Promise.all(actors.restaurants.map(restaurant =>
     request(`/api/restaurants/${restaurant.id}/menu`, "GET", restaurant.token)));
 
   // Each rider independently polls offers, moves every five seconds and completes
-  // deliveries. At most two live offers/assignments are allowed per rider.
+  // deliveries. The configured capacity bounds live offers/assignments per rider.
   async function riderLoop(rider, index) {
     let lastPing = 0;
     while (!stop && performance.now() < deadline) {
@@ -89,7 +90,7 @@ try {
         assigned.set(offer.order_id, rider.id);
         latencies.push(performance.now() - (placed.get(offer.order_id) ?? started));
       }
-      // Accept the whole batch first to exercise capacity=2 concurrently.
+      // Accept the whole batch first to exercise the configured capacity concurrently.
       await Promise.all(offers.map(async offer => {
         await status(offer.order_id, rider.token, "PICKED_UP");
         await sleep(100);
@@ -128,7 +129,7 @@ try {
   assert.equal(audit.orders, count);
   assert.equal(audit.distinct_orders, count);
   latencies.sort((a,b) => a-b);
-  console.log(JSON.stringify({ riders: riderCount, orders: count, assigned: assigned.size, delivered: delivered.size,
+  console.log(JSON.stringify({ riders: riderCount, rider_capacity: riderCapacity, orders: count, assigned: assigned.size, delivered: delivered.size,
     duplicate_assignments: audit.orders - audit.distinct_orders, seconds: +((performance.now()-started)/1000).toFixed(2),
     p95_dispatch_ms: Math.round(latencies[Math.ceil(latencies.length*0.95)-1]) }, null, 2));
 } finally {

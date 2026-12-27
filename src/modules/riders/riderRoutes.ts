@@ -2,6 +2,8 @@ import { limitRequests } from "../../plugins/rateLimit.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { Errors } from "../../utils/errors.js";
+import { requireApplicationSession } from "../accounts/sessionService.js";
+import { riderCapacity, MAX_APPLICATION_RIDER_CAPACITY } from "./riderCapacityService.js";
 import { updateRiderLocations } from "./riderLocationService.js";
 
 const riderParamsSchema = z.object({
@@ -17,6 +19,32 @@ const locationSchema = z.union([
 ]);
 
 export async function registerRiderRoutes(app: FastifyInstance): Promise<void> {
+  const capacityOptions = {
+    preHandler: [app.requireRole("rider"), limitRequests("rider-capacity", 30)],
+    schema: { tags: ["Riders"], security: [{ bearerAuth: [] }], params: {
+      type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } },
+    } },
+  };
+  app.get("/api/riders/:id/capacity", capacityOptions, async request => {
+    requireApplicationSession(request.user);
+    const { id } = riderParamsSchema.parse(request.params);
+    if (id !== request.user.sub) throw Errors.forbidden("Riders may only access their own capacity");
+    return riderCapacity(id);
+  });
+  app.patch("/api/riders/:id/capacity", {
+    ...capacityOptions,
+    schema: { ...capacityOptions.schema, body: {
+      type: "object", required: ["capacity"], additionalProperties: false,
+      properties: { capacity: { type: "integer", minimum: 1, maximum: MAX_APPLICATION_RIDER_CAPACITY } },
+    } },
+  }, async request => {
+    requireApplicationSession(request.user);
+    const { id } = riderParamsSchema.parse(request.params);
+    if (id !== request.user.sub) throw Errors.forbidden("Riders may only change their own capacity");
+    const { capacity } = z.object({ capacity: z.number().int().min(1).max(MAX_APPLICATION_RIDER_CAPACITY) }).strict().parse(request.body);
+    return riderCapacity(id, capacity);
+  });
+
   app.post(
     "/api/riders/:id/location",
     {

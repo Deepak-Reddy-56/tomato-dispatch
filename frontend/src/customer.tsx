@@ -1,3 +1,4 @@
+import { LiveMap } from "./liveMap";
 import { FloatingAssistant } from "./assistant";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
@@ -29,6 +30,8 @@ type Tracking = {
   eta_minutes: number | null;
   eta_status: string;
   rider_location: { latitude: number; longitude: number } | null;
+  pickup_location?: Tracking["rider_location"];
+  delivery_location?: Tracking["rider_location"];
   delivery_request?: DeliveryRequest | null;
   observed_at: string;
 };
@@ -201,6 +204,13 @@ function TrackingPanel({
               </p>
             </div>
           </div>
+          {["READY", "PICKED_UP"].includes(state.status) && (state.rider_location || state.delivery_location) && (
+            <LiveMap options={{
+              origin: state.status === "READY" ? state.pickup_location : null,
+              rider: state.rider_location,
+              orders: state.delivery_location ? [{ id: order.id, dropoff: state.delivery_location, label: "Your address" }] : [],
+            }} locationLabel={state.rider_location ? "Rider position from the latest confirmed GPS update." : "No fresh rider position."} />
+          )}
           {state.status === "PICKED_UP" && state.delivery_request && (
             <ConfirmReceipt key={state.delivery_request.request_id} orderId={order.id} deliveryRequest={state.delivery_request} />
           )}

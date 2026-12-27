@@ -33,7 +33,7 @@ export async function riderRouteOrders(riderId: string, includePending = false, 
        OR ($2 AND o.status='READY' AND o.assigned_rider_id IS NULL AND EXISTS (
          SELECT 1 FROM dispatch_offers f WHERE f.order_id=o.id AND f.rider_id=$1
            AND f.status='PENDING' AND f.expires_at>clock_timestamp()))
-     ORDER BY o.created_at,o.id LIMIT 3`, [riderId, includePending]);
+     ORDER BY o.created_at,o.id`, [riderId, includePending]);
   return result.rows.map(routeOrder);
 }
 
@@ -51,7 +51,7 @@ export function planAcceptedRoute(position: Point, orders: RouteOrder[]) {
 export async function getRiderRoute(riderId: string) {
   const [position, orders] = await Promise.all([riderPosition(riderId), riderRouteOrders(riderId)]);
   if (!position) return { rider_id: riderId, location: null, method: "offline", order_count: orders.length, route: null };
-  if (orders.length > 2 || orders.some(order => order === null)) {
+  if (orders.some(order => order === null)) {
     return { rider_id: riderId, location: position, method: "unavailable", order_count: orders.length, route: null };
   }
   const route = planAcceptedRoute(position, orders as RouteOrder[]);

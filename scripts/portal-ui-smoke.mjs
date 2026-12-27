@@ -185,6 +185,10 @@ try {
   await rider.getByLabel("I confirm I am 18 years of age or older.").check();
   await rider.getByRole("button", { name: "Create rider account" }).click();
   await rider.waitForURL("**/app/rider");
+  await rider.getByLabel("Orders you can carry").selectOption("5");
+  await rider.getByRole("button", { name: "Save capacity" }).click();
+  await rider.getByRole("button", { name: "Save capacity" }).waitFor();
+  await rider.waitForFunction(() => [...document.querySelectorAll(".metric")].some(el => el.textContent.includes("Current limit") && el.textContent.includes("5")));
   await rider.getByRole("button", { name: "Go online" }).click();
   await rider
     .locator(".metric")
@@ -292,6 +296,8 @@ try {
     .click({ timeout: 20000 });
   await customer.getByRole("button", { name: "Open", exact: true }).click();
   await customer.getByRole("heading", { name: /Track order/ }).waitFor();
+  await customer.getByRole("img", { name: /Rider position from the latest confirmed GPS update/ }).waitFor({ timeout: 20000 });
+  assert.ok(await customer.getByRole("button", { name: "Show street map" }).isVisible());
   // Playwright's stationary mock fix can age during the sold-out/restore steps.
   // Actually simulate arrival, and require a fresh accepted GPS ping before
   // requesting the proximity-checked handoff. Never bypass server validation.

@@ -20,7 +20,7 @@ export async function registerDemoRoutes(app: FastifyInstance) {
     const content = await readFile(new URL(`../../../public/${asset.file}`, import.meta.url));
     app.get(asset.route, { schema: { hide: true } }, async (_request, reply) =>
       reply.header("Cache-Control", "no-store")
-        .header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        .header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
         .header("X-Content-Type-Options", "nosniff").type(asset.type).send(content));
   }
 }

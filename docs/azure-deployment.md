@@ -73,7 +73,7 @@ is not ready, check DNS, Azure firewall rules and Caddy logs:
 sudo docker compose --env-file .env.azure -f compose.azure.yaml -p tomato-eval logs --tail=100 caddy api
 ```
 
-Open the root HTTPS URL to run the live two-order dashboard when evaluation hooks are enabled.
+Open the root HTTPS URL to run the live multi-scenario dashboard when evaluation hooks are enabled.
 
 On a local Node.js 24 checkout of this repository, execute the API-only
 smoke test (PowerShell):

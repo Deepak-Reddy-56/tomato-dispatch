@@ -9,6 +9,7 @@ const { pool } = await import("../src/config/database.js");
 const { dispatchReadyOrder } = await import("../src/modules/dispatch/dispatchOfferService.js");
 const { removeRiderLocations } = await import("../src/modules/riders/riderLocationService.js");
 const { changeOrderStatus } = await import("../src/modules/orders/orderService.js");
+const { riderCapacity } = await import("../src/modules/riders/riderCapacityService.js");
 const { sampleSurge, getSurgeSample } = await import("../src/modules/dispatch/surgeService.js");
 
 type Actor = { id: string; token: string };
@@ -104,4 +105,28 @@ it("serves the evaluation dashboard and policy as same-origin assets", async () 
   const policy = await app.inject({ method: "GET", url: "/api/eval/dispatch-policy" });
   assert.equal(policy.statusCode, 200);
   assert.equal(policy.json().route_batching, true);
+});
+
+it("expanded capacity supports five aligned commitments and rejects a racing reduction", async () => {
+  const rider = actors.riders[0];
+  assert.equal((await riderCapacity(rider.id, 5)).capacity, 5);
+  for (const lng of [12.042, 12.043, 12.044]) {
+    const { rows: [row] } = await pool.query<{ id: string }>(
+      `INSERT INTO orders (customer_id, restaurant_id, delivery_latitude, delivery_longitude,
+        total_cents, idempotency_key, payment_status)
+        VALUES ($1,$2,$3,$4,500,$5,'SUCCEEDED') RETURNING id`,
+      [actors.customers[0].id, actors.restaurants[0].id, near.lat, lng, randomUUID()]);
+    orders.push(row.id);
+    const restaurant = { sub: actors.restaurants[0].id, role: "restaurant" } as const;
+    await changeOrderStatus(row.id, "ACCEPTED", restaurant);
+    await changeOrderStatus(row.id, "READY", restaurant);
+    assert.ok(await dispatchReadyOrder(row.id));
+    const [reduction, accepted] = await Promise.allSettled([riderCapacity(rider.id, 1), accept(row.id)]);
+    assert.equal(reduction.status, "rejected");
+    assert.equal(accepted.status, "fulfilled");
+  }
+  assert.deepEqual(await riderCapacity(rider.id), { capacity: 5, active: 5, reserved: 0, available: 0 });
+  const route = await app.inject({ method: "GET", url: `/api/riders/${rider.id}/route`, headers: auth(rider) });
+  assert.equal(route.json().route.stops.length, 10);
+  assert.equal(route.json().order_count, 5);
 });

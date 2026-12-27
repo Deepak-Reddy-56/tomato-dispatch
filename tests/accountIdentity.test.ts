@@ -351,11 +351,31 @@ test("real accounts, strict roles, rotating cookie, scoped orders and mock payme
     const updated = await send(`/api/orders/${orderId}/status`,{status},restaurantToken);
     assert.equal(updated.statusCode,200,updated.body);
   }
-  assert.ok(await dispatchReadyOrder(orderId));
+  const capacityPath = `/api/riders/${selfRider.id}/capacity`;
+  const setCapacity = (capacity: number, token = riderToken, url = capacityPath) =>
+    app.inject({ method: "PATCH", url, payload: { capacity }, headers: { authorization: "Bearer " + token, origin } });
+  assert.equal((await get(capacityPath, riderToken)).json().capacity, 2);
+  assert.equal((await setCapacity(0)).statusCode, 400);
+  assert.equal((await setCapacity(11)).statusCode, 400);
+  assert.equal((await setCapacity(5, customer.access_token)).statusCode, 403);
+  assert.equal((await setCapacity(5, evalRider.token, `/api/riders/${evalRider.id}/capacity`)).statusCode, 401);
+  assert.equal((await setCapacity(5, riderToken, `/api/riders/${evalRider.id}/capacity`)).statusCode, 403);
+  assert.equal((await setCapacity(5)).json().capacity, 5);
+  const [dispatch, capacityChange] = await Promise.all([dispatchReadyOrder(orderId), setCapacity(1)]);
+  // SKIP LOCKED may yield once during a competing capacity edit; retry after
+  // resetting the outbox's next-attempt timestamp exactly as a worker would.
+  assert.equal(capacityChange.statusCode, 200, capacityChange.body);
+  if (!dispatch) {
+    await pool.query("UPDATE dispatch_outbox SET next_attempt_at=clock_timestamp() WHERE order_id=$1", [orderId]);
+    assert.ok(await dispatchReadyOrder(orderId));
+  }
+  const reserved = (await get(capacityPath, riderToken)).json();
+  assert.deepEqual(reserved, { capacity: 1, active: 0, reserved: 1, available: 0 });
   const offered = (await get(`/api/riders/${selfRider.id}/offers`,riderToken)).json().offers.find((o:{order_id:string})=>o.order_id===orderId);
   assert.ok(offered,"app rider gets the application order");
   assert.ok(!(await get(`/api/riders/${evalRider.id}/offers`,evalRider.token)).json().offers.some((o:{order_id:string})=>o.order_id===orderId));
   assert.equal((await send(`/api/riders/${selfRider.id}/offers/${offered.offer_id}/accept`,{},riderToken)).statusCode,200);
+  assert.deepEqual((await get(capacityPath, riderToken)).json(), { capacity: 1, active: 1, reserved: 0, available: 0 });
   assert.equal((await send(`/api/orders/${orderId}/status`,{status:"PICKED_UP"},riderToken)).statusCode,200);
   await removeRiderLocations([selfRider.id]);
   const requestPath = `/api/orders/${orderId}/delivery-request`;

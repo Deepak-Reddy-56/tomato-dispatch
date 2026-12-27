@@ -46,3 +46,5 @@ restaurant food images or partner verification. Display missing data honestly.
 - Receipt uses CSS paper reveal, reduced-motion support and print-only actual paid order details.
 
 - A single 50–54px bottom-right assistant button is available to customers and restaurants. The non-modal panel opens on demand, respects the mobile dock and sticky cart, minimizes when navigating, keeps the latest response in memory, and is excluded from printing. No new chat library, polling, or provider calls on open.
+
+- Live tracking and the control room share an original compact scooter marker, a responsive canvas map, and clearly labeled pickup and dropoff points. Street tiles are opt-in, attributed, and degrade to the coordinate preview; rider animation interpolates between confirmed locations and respects reduced-motion preferences.

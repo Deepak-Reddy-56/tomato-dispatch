@@ -51,7 +51,7 @@ async function registerAssets(app: FastifyInstance) {
     if ((error as { code?: string }).code !== "ENOENT") throw error;
   }
   const security =
-    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
   app.get("/app", { schema: { hide: true } }, (_request, reply) =>
     reply.redirect("/app/"),
   );

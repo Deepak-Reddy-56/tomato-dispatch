@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compatibleBatch, distanceKm, shortestRoute, type RouteOrder } from "../src/modules/dispatch/routePlanner.js";
+import { compatibleBatch, compatibleRouteBatch, distanceKm, shortestRoute, type RouteOrder } from "../src/modules/dispatch/routePlanner.js";
 import { orderZone, pressure, prioritizeDueOrders, surgeRadius, type DueOrder } from "../src/modules/dispatch/surgePolicy.js";
 
 const origin = { latitude: 12.97, longitude: 77.59 };
@@ -50,4 +50,23 @@ test("surge gives priority to pressure but cannot starve an old order", () => {
   assert.deepEqual(prioritizeDueOrders([recent, surge, old],
     new Map([[orderZone(surge), 4], [orderZone(old), 0.1]]), now).map(o => o.order_id),
   ["old", "surge", "recent"]);
+});
+
+test("capacity-five aligned route is bounded, deterministic and pickup-before-dropoff", () => {
+  const orders = Array.from({ length: 5 }, (_, i) => order(String(i), 0, 0.017 + i * 0.0005));
+  const plan = compatibleRouteBatch(origin, orders.slice(0, 4), orders[4]);
+  assert.ok(plan);
+  assert.deepEqual(plan, compatibleRouteBatch(origin, orders.slice(0, 4), orders[4]));
+  assert.equal(plan.stops.length, 10);
+  for (const order of orders) {
+    assert.deepEqual(plan.stops.filter(s => s.order_id === order.id).map(s => s.action), ["PICKUP", "DROPOFF"]);
+  }
+  assert.equal(compatibleRouteBatch(origin, orders, order("opposite", 0, -0.04)), null);
+});
+
+test("capacity 100 remains bounded without factorial route enumeration", () => {
+  const orders = Array.from({ length: 100 }, (_, i) => order(String(i), 0, .01 + i * .00001));
+  const plan = shortestRoute(origin, orders);
+  assert.equal(plan.stops.length, 200);
+  assert.ok(plan.distance_km > 0);
 });
