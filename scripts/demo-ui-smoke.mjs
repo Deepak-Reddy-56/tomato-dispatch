@@ -98,9 +98,9 @@ try {
   assert.ok(tileRequests > 0 && tileRequests < 48);
   assert.ok(riderSpriteLoaded, "Same-origin 3D rider image was served");
   assert.match(await page.locator("#road-replay").innerText(), /recorded road geometry/);
-  assert.ok(await page.getByText("Road data © OpenStreetMap contributors").isVisible());
+  assert.ok(await page.getByRole("link", { name: "Road data © OpenStreetMap contributors", exact: true }).isVisible());
   assert.ok(await page.getByRole("button", { name: "Hide street map" }).isVisible());
-  assert.ok(await page.getByText("© OpenStreetMap contributors").isVisible());
+  assert.ok(await page.getByRole("link", { name: "© OpenStreetMap contributors", exact: true }).isVisible());
   // Tiles are optional for tracking, so hiding them must keep the demo active.
   await page.getByRole("button", { name: "Hide street map" }).click();
   assert.ok(await page.getByText("Geographic preview · street map off", { exact: true }).isVisible());
