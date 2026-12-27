@@ -1,8 +1,11 @@
 export type GeoPoint = { latitude: number; longitude: number };
 export type MapOptions = {
   origin?: GeoPoint | null;
+  origins?: GeoPoint[];
+  overview?: boolean;
+  extentPoints?: GeoPoint[];
   rider?: GeoPoint | null;
-  riders?: { point: GeoPoint; label: string }[];
+  riders?: { point: GeoPoint; label: string; key?: string; color?: string }[];
   orders?: { id: string; dropoff: GeoPoint; label?: string }[];
   stops?: GeoPoint[];
   roadPaths?: { points: GeoPoint[]; color: string }[];

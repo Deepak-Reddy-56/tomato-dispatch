@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseDemoZone, demoZones, roadPath, roadRoute, splitRoadPath } from "../public/demo-roads.js";
+import { chooseDemoZone, chooseFleetZones, demoDropoffs, demoZones, roadPath, roadRoute, splitRoadPath } from "../public/demo-roads.js";
 import { pathLength, pointAlongPath } from "../public/route-map.js";
 import { compatibleRouteBatch } from "../src/modules/dispatch/routePlanner.js";
 
@@ -65,5 +65,32 @@ test("real road fixtures preserve the backend batching constraints", () => {
       const five = orders.filter((_, i) => i !== excluded);
       assert.ok(compatibleRouteBatch(zone.starts[0], five.slice(0, 4), five[4]), zone.name);
     }
+  }
+});
+
+test("walkthrough fleet always selects three separate fresh zones when available", () => {
+  for (const previous of demoZones) {
+    for (const random of [0, .25, .5, .75, .999]) {
+      const zones = chooseFleetZones(3, [previous.name], () => random);
+      assert.equal(zones.length, 3);
+      assert.equal(new Set(zones.map(z => z.name)).size, 3);
+      assert.ok(zones.every(z => z.name !== previous.name));
+      for (const a of zones) for (const b of zones) {
+        if (a !== b) assert.ok(pathLength([a.origin, b.origin]) >= 6);
+      }
+    }
+  }
+  const previous = chooseFleetZones(3).map(z => z.name);
+  assert.equal(chooseFleetZones(3, previous).length, 3);
+});
+
+test("two-order demo uses opposite ends of each delivery corridor and stays batch eligible", () => {
+  for (const zone of demoZones) {
+    const drops = demoDropoffs(zone, 2);
+    assert.deepEqual(drops, [zone.dropoffs[0], zone.dropoffs.at(-1)]);
+    assert.ok(pathLength(drops) > .5);
+    const orders = drops.map((dropoff, i) => ({ id: String(i), pickup: zone.origin, dropoff }));
+    assert.ok(compatibleRouteBatch(zone.starts[0], [orders[0]], orders[1]));
+    assert.equal(new Set(demoDropoffs(zone, 5)).size, 5);
   }
 });

@@ -1,6 +1,6 @@
 import { createClient, HttpError, isTerminal, percentile95, signMockPayment, sleep, streamOrder } from "./client.js";
 import { drawRoute, pathLength } from "./route-map.js";
-import { chooseDemoZone, roadPath, roadRoute, splitRoadPath } from "./demo-roads.js";
+import { chooseFleetZones, demoDropoffs, roadPath, roadRoute, splitRoadPath } from "./demo-roads.js";
 
 const $ = id => document.getElementById(id);
 const scenario = () => ({pair: { riders: 1, capacity: 2 }, batch: { riders: 1, capacity: 5 }, fleet: { riders: 3, capacity: 2 }})[$("scenario").value];
@@ -12,6 +12,7 @@ const motionByRider = new Map();
 let session = null, phase = 0, running = false, creating = false, asking = false;
 let heartbeat, offerPoll, healthPoll, heartbeatBusy = false, offersBusy = false, healthBusy = false;
 let controllers = [], plans = new Map(), pendingOffers = [], riderPoints = new Map(), lastPing = null;
+let focusId = null;
 let streetMap = true; // Synthetic demo only; signed-in users choose whether to load tiles.
 const snapshots = new Map(), streams = new Map(), acceptedTimes = new Map();
 let events = [], requestTimes = [], requestCount = 0, requestErrors = 0;
@@ -35,6 +36,10 @@ function short(id) { return id?.slice(0, 8) ?? "—"; }
 function orderName(id) {
   const index = session?.orders.findIndex(o => o.id === id) ?? -1;
   return index < 0 ? short(id) : `Order ${index + 1}`;
+}
+function riderName(riderId) {
+  const index = session?.riders.findIndex(r => r.id === riderId) ?? -1;
+  return index >= 0 ? `Rider ${index + 1}` : "Awaiting rider";
 }
 function setPill(id, text, state = "") {
   $(id).textContent = text;
@@ -81,6 +86,7 @@ function controlState() {
     const button = $(id);
     button.disabled = running || asking || phase !== step;
     button.classList.toggle("complete", phase > step);
+    button.classList.toggle("active-step", running && phase === step);
     button.querySelector("[data-step-state]").textContent = phase > step ? "✓" : "→";
   });
   for (const id of ["where", "late", "support-order"]) $(id).disabled = asking || creating || !session?.orders.length;
@@ -106,25 +112,16 @@ function renderOrder(order) {
   const card = el("article", undefined, "order");
   const heading = el("div", undefined, "order-header");
   const identity = el("div");
-  identity.append(el("b", orderName(order.id)), el("span", short(order.id), "order-id"));
-  const badge = el("span", stageLabels[stages.indexOf(state)] ?? state, `order-status ${state === "CANCELLED" ? "cancelled" : state === "PLACED" ? "pending" : ""}`);
+  identity.append(el("b", orderName(order.id)), el("span", "#" + short(order.id), "order-id"));
+  const badge = el("span", stageLabels[stages.indexOf(state)] ?? state,
+    `order-status ${state === "CANCELLED" ? "cancelled" : state === "PLACED" ? "pending" : ""}`);
   heading.append(identity, badge);
   const details = el("div", undefined, "order-detail");
-  details.append(el("span", paid ? "Payment confirmed" : "Payment pending"),
-    el("span", `${order.total} cents`),
-    el("strong", Number.isFinite(snapshot?.eta_minutes) ? `ETA ${snapshot.eta_minutes} min · ${snapshot.eta_status}` : state === "DELIVERED" ? "Delivered" : "ETA unavailable"));
-  const timeline = el("ol", undefined, "timeline");
-  timeline.setAttribute("aria-label", `Lifecycle for ${orderName(order.id)}`);
-  const current = stages.indexOf(state);
-  stages.forEach((stage, index) => {
-    const item = el("li", stageLabels[index], current >= index ? "done" : "");
-    if (stage === state) {
-      item.classList.add("current");
-      item.setAttribute("aria-current", "step");
-    }
-    timeline.append(item);
-  });
-  card.append(heading, details, timeline);
+  details.append(el("span", paid ? "Paid" : "Payment pending"),
+    el("strong", state === "DELIVERED" ? "Delivered" :
+      Number.isFinite(snapshot?.eta_minutes) ? `ETA ${snapshot.eta_minutes} min` : "ETA pending"));
+  card.append(heading, details);
+  if (state === "DELIVERED") card.classList.add("order-delivered");
   return card;
 }
 function renderOrders() {
@@ -132,20 +129,46 @@ function renderOrders() {
   list.replaceChildren();
   const orders = session?.orders ?? [];
   $("order-count").textContent = `${orders.length} order${orders.length === 1 ? "" : "s"}`;
-  for (const order of orders) list.append(renderOrder(order));
+  for (const [index, group] of (session?.groups ?? []).entries()) {
+    const groupOrders = orders.filter(o => o.group === group);
+    if (!groupOrders.length) continue;
+    const section = el("section", undefined, "order-group");
+    const header = el("div", undefined, "order-group-header");
+    const name = el("span", undefined, "group-name");
+    name.append(el("i", undefined, `route-dot route-color-${index}`), el("b", group.zone.name));
+    const assigned = groupOrders.every(order => snapshots.get(order.id)?.assigned_rider_id === group.rider.id);
+    header.append(name, el("span", assigned ? riderName(group.rider.id) : "Awaiting assignment", "subtle"));
+    section.append(header, ...groupOrders.map(renderOrder));
+    list.append(section);
+  }
   if (creating) {
-    for (let i = orders.length; i < scenario().riders * scenario().capacity; i++) {
-      const box = el("div", undefined, "order loading-order");
-      box.setAttribute("aria-hidden", "true");
-      for (const cls of ["skeleton short", "skeleton long", "skeleton"]) box.append(el("i", undefined, cls));
+    if (orders.length < scenario().riders * scenario().capacity) {
+      const box = el("div", "Creating remaining orders…", "order loading-order");
       list.append(box);
     }
   } else if (!orders.length) {
     const empty = el("div", undefined, "order-empty");
-    empty.append(el("span", "☷"), el("strong", "No orders yet"), el("p", "Your order states, payments and ETAs appear here."));
+    empty.append(el("strong", "No orders yet"), el("p", "Create a demo to see live order results."));
     list.append(empty);
   }
 }
+
+function renderResults() {
+  const orders = session?.orders ?? [], assignments = session?.verifiedAssignments;
+  const delivered = orders.filter(o => snapshots.get(o.id)?.status === "DELIVERED").length;
+  $("result-assigned").textContent = orders.length ? `${assignments?.size ?? 0} / ${orders.length}` : "—";
+  $("result-delivered").textContent = orders.length ? `${delivered} / ${orders.length}` : "—";
+  $("delivery-progress").max = Math.max(1, orders.length);
+  $("delivery-progress").value = delivered;
+  $("result-load").textContent = session?.peakLoad ? `${session.peakLoad.active} / ${session.peakLoad.capacity}` : "—";
+  $("session-results").classList.toggle("verified", phase === 4);
+  setPill("results-state", phase === 4 ? "Verified" : orders.length ? "In progress" : "Not started", phase === 4 ? "" : "neutral");
+  $("result-note").textContent = phase === 4
+    ? "Final authenticated reads confirm payment, delivery and unchanged assignment for every order."
+    : phase === 3 ? "Assignments checked against order reads. Delivery updates arrive live."
+    : orders.length ? "Assignment verification follows offer acceptance." : "Results appear as the backend confirms each stage.";
+}
+
 function renderOffers() {
   const list = $("offers");
   list.replaceChildren();
@@ -155,37 +178,87 @@ function renderOffers() {
     const expiry = Date.parse(offer.expires_at);
     const expires = Number.isFinite(expiry) ? new Date(expiry).toLocaleTimeString([], { hour12: false }) : "—";
     const item = el("li");
-    item.append(el("b", orderName(offer.order_id) + " · " + short(offer.rider.id)), el("span", `Expires ${expires}`));
+    item.append(el("b", orderName(offer.order_id) + " · " + riderName(offer.rider.id)), el("span", `Expires ${expires}`));
     list.append(item);
   }
   if (!pendingOffers.length) list.append(el("li", phase === 2 ? "Waiting for the worker's next offer." : "No pending offers for this session.", "empty"));
 }
+function renderFocus() {
+  const riders = session?.riders ?? [];
+  const container = $("rider-focus");
+  $("map-focus").hidden = !riders.length;
+  $("focus-overview").hidden = riders.length < 2;
+  $("focus-overview").disabled = !riders.length;
+  $("focus-overview").setAttribute("aria-pressed", String(!focusId));
+  // Keep the button nodes stable while live SSE and GPS updates arrive.
+  if (container.children.length !== riders.length ||
+      riders.some((rider, index) => container.children[index]?.dataset.rider !== rider.id)) {
+    container.replaceChildren(...riders.map((rider, index) => {
+      const button = el("button", undefined, "rider-choice");
+      button.type = "button";
+      button.dataset.rider = rider.id;
+      const title = el("span", undefined, "rider-choice-title");
+      title.append(el("i", undefined, `route-dot route-color-${index}`), el("b", riderName(rider.id)));
+      button.append(title, el("span", rider.zone.name, "rider-area"), el("small", "", "rider-progress"));
+      button.addEventListener("click", () => {
+        focusId = rider.id;
+        renderRoute();
+      });
+      return button;
+    }));
+  }
+  for (const [index, rider] of riders.entries()) {
+    const button = container.children[index];
+    const group = session.groups[index];
+    const orders = session.orders.filter(o => o.group === group);
+    const delivered = orders.filter(o => snapshots.get(o.id)?.status === "DELIVERED").length;
+    const active = orders.filter(o => {
+      const snap = snapshots.get(o.id);
+      return snap?.assigned_rider_id === rider.id && ["READY", "PICKED_UP"].includes(snap.status);
+    }).length;
+    button.setAttribute("aria-pressed", String(riders.length === 1 || focusId === rider.id));
+    button.querySelector(".rider-progress").textContent = `${delivered}/${group.orderCount} delivered · ${active}/${rider.capacity} active`;
+  }
+}
+
 function renderRoute() {
+  renderFocus();
   const stops = $("stops");
   stops.replaceChildren();
   const riders = session?.riders ?? [];
-  const routed = [...plans.entries()];
+  const chosen = riders.find(rider => rider.id === focusId);
+  const overview = riders.length > 1 && !chosen;
+  const visible = chosen ? [chosen] : riders;
+  const visibleIds = new Set(visible.map(r => r.id));
+  const visibleOrders = (session?.orders ?? []).filter(o => visibleIds.has(o.group.rider.id));
+  const routed = [...plans.entries()].filter(([id]) => visibleIds.has(id));
+  let stopCount = 0;
   for (const [riderId, plan] of routed) {
     for (const stop of plan?.route?.stops ?? []) {
       const item = el("li");
-      item.append(el("b", `${stop.action === "PICKUP" ? "Pick up" : "Drop off"} · ${orderName(stop.order_id)} · Rider ${riders.findIndex(r => r.id === riderId) + 1}`), el("span", `${stop.cumulative_km.toFixed(2)} km`));
-      stops.append(item);
+      item.append(el("b", `${stop.action === "PICKUP" ? "Pick up" : "Drop off"} · ${orderName(stop.order_id)} · ${riderName(riderId)}`), el("span", `${stop.cumulative_km.toFixed(2)} km`));
+      stops.append(item); stopCount++;
     }
   }
   if (!stops.children.length) stops.append(el("li", phase === 4 ? "All route stops completed." : "No accepted route has been returned yet.", "empty"));
+  $("route-stop-count").textContent = stopCount ? `${stopCount} remaining` : "";
   $("route-distance").textContent = routed.length ? `${routed.reduce((sum, [, p]) => sum + (p.route?.distance_km ?? 0), 0).toFixed(2)} km` : "—";
   $("route-description").textContent = routed.length ? `${routed.reduce((sum, [, p]) => sum + p.order_count, 0)} active · geographic estimate` : "Awaiting accepted offers";
-  $("rider-identity").textContent = riders.length === 1 ? `#${short(riders[0].id)}` : riders.length ? `${riders.length} simulated riders` : "—";
-  const markers = riders.flatMap((rider, index) => {
+  $("rider-identity").textContent = overview ? `${riders.length} simulated riders` : visible[0] ? `${riderName(visible[0].id)} · ${visible[0].zone.name}` : "—";
+  $("map-title").textContent = overview ? "Bengaluru · fleet overview" : visible[0] ? visible[0].zone.name + " · live route" : "Live delivery map";
+  $("map-caption").textContent = overview ? "Separate restaurants, riders and delivery corridors" : "Confirmed simulated GPS on real Bengaluru roads";
+  $("map-hint").textContent = overview ? "Select any rider above to inspect its pickup, dropoffs and route." :
+    visible.length ? "Follow the coloured road line through the pickup and delivery stops." : "Create a session to inspect individual rider routes.";
+  $("route-legend").hidden = overview;
+  const markers = visible.flatMap(rider => {
     const live = [...snapshots.values()].filter(s => s.rider_location && s.assigned_rider_id === rider.id && !isTerminal(s.status))
       .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at))[0]?.rider_location;
-    // Confirmed POST pings are the source for synthetic positions; SSE supplies
-    // the customers' authoritative tracking snapshots.
     const point = riderPoints.get(rider.id) ?? live;
-    return point ? [{ point, label: "Rider " + (index + 1) }] : [];
+    return point ? [{ point, key: rider.id, color: routeColors[riders.indexOf(rider)],
+      label: overview ? `${riderName(rider.id)} · ${rider.zone.name}` : riderName(rider.id) }] : [];
   });
   const location = markers[0]?.point;
-  $("rider-location").textContent = location ? riders.length === 1 ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : `${markers.length} confirmed positions` : "—";
+  $("rider-location").textContent = location ? overview ? `${markers.length} confirmed positions` : `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "—";
   const connections = [...streams.values()];
   const streamLabel = !session ? "Awaiting session" : phase === 4 ? "Deliveries confirmed" :
     connections.includes("live") ? "Authenticated SSE" : connections.includes("reconnecting") ? "Reconnecting stream" :
@@ -199,33 +272,31 @@ function renderRoute() {
   $("map-attribution").hidden = !streetMap || !session;
   const roadPaths = [], motionPaths = {};
   let routeUnavailable = false;
-  for (const [index, rider] of riders.entries()) {
-    const label = riders.length === 1 ? "Rider" : "Rider " + (index + 1);
+  for (const rider of visible) {
     const motion = motionByRider.get(rider.id);
-    if (motion) motionPaths[label] = motion;
+    if (motion) motionPaths[rider.id] = motion;
     const stops = plans.get(rider.id)?.route?.stops ?? [];
     const point = riderPoints.get(rider.id);
     if (!point || !stops.length) continue;
-    // Only this session's synthetic stops can be displayed on its road network.
-    if (stops.some(stop => !session.orders.some(order => order.id === stop.order_id))) {
+    if (stops.some(stop => !session.orders.some(order => order.id === stop.order_id && order.group.rider.id === rider.id))) {
       routeUnavailable = true; continue;
     }
     try {
-      const planned = roadRoute(session.zone, point, stops);
-      // Keep the latest acknowledged motion visible while the sprite catches
-      // up; this also avoids a moving marker falling outside the fitted view.
+      const planned = roadRoute(rider.zone, point, stops);
       roadPaths.push({ points: motion?.length > 1 ? [...motion, ...planned.slice(1)] : planned,
-        color: routeColors[index % routeColors.length] });
+        color: routeColors[riders.indexOf(rider)] });
     } catch { routeUnavailable = true; }
   }
-  $("road-replay").textContent = session ? routeUnavailable
-    ? "Road replay unavailable for a stop"
-    : session.zone.name + " · recorded road geometry" : "Road replay begins with a demo session";
+  $("road-replay").textContent = session ? routeUnavailable ? "Road replay unavailable for a stop"
+    : (overview ? `${riders.length} areas` : visible[0]?.zone.name ?? "") + " · recorded road geometry" : "Road replay begins with a demo session";
   $("routing-attribution").hidden = !session;
   $("routing-engine").hidden = !session;
   drawRoute($("map"), {
-    origin: session?.origin, rider: riders.length === 1 ? location : null,
-    riders: riders.length > 1 ? markers : [], orders: session?.orders,
+    origin: overview ? null : visible[0]?.zone.origin,
+    overview, origins: overview ? visible.map(rider => rider.zone.origin) : [],
+    extentPoints: visibleOrders.map(order => order.dropoff),
+    riders: markers, orders: overview ? [] : visibleOrders.map(order => ({ id: order.id, dropoff: order.dropoff,
+      label: `Drop ${session.orders.indexOf(order) + 1}${snapshots.get(order.id)?.status === "DELIVERED" ? " ✓" : ""}` })),
     roadPaths, motionPaths,
     delivered: new Set((session?.orders ?? []).filter(o => snapshots.get(o.id)?.status === "DELIVERED").map(o => o.id)),
     streetMap, sessionKey: riders[0]?.id, onMapStatus: message => { $("map-mode").textContent = message; },
@@ -248,7 +319,7 @@ function render() {
   [...$("capacity-bars").children].forEach((bar, index) => bar.classList.toggle("active", index < active));
   $("metric-delivered").textContent = orders.filter(o => snapshots.get(o.id)?.status === "DELIVERED").length;
   $("metric-dispatch").textContent = acceptedTimes.size ? `${Math.round([...acceptedTimes.values()].reduce((sum, ms) => sum + ms, 0) / acceptedTimes.size)} ms` : "—";
-  renderOrders(); renderOffers(); renderRoute(); renderDiagnostics();
+  renderOrders(); renderResults(); renderOffers(); renderRoute(); renderDiagnostics();
 }
 
 function onSnapshot(order, next) {
@@ -305,8 +376,8 @@ function stopSession() {
 async function start() {
   stopSession();
   while (heartbeatBusy || offersBusy) await sleep(50);
-  const previousZone = session?.zone.name;
-  session = null; phase = 0; plans.clear(); riderPoints.clear(); motionByRider.clear(); lastPing = null;
+  const previousZones = session?.groups.map(group => group.zone.name) ?? [];
+  session = null; focusId = null; phase = 0; plans.clear(); riderPoints.clear(); motionByRider.clear(); lastPing = null;
   snapshots.clear(); streams.clear(); acceptedTimes.clear(); pendingOffers = [];
   events = []; requestTimes = []; requestCount = 0; requestErrors = 0;
   creating = true;
@@ -317,41 +388,47 @@ async function start() {
   const config = scenario(), orderCount = config.riders * config.capacity;
   notice(`Creating evaluation actors and ${orderCount} unpaid orders…`);
   controlState(); render(); renderActivity();
-  // Randomly select an actual road fixture, avoiding the previous session's
-  // pickup zone. Public evaluation actors can still overlap across browsers.
-  const zone = chooseDemoZone(previousZone);
-  const origin = zone.origin;
-  const { riders, restaurants: [restaurant], customers } = await api("/api/eval/actors", {
-    method: "POST", body: { riders: config.riders, restaurants: 1, customers: orderCount, near: { lat: origin.latitude, lng: origin.longitude }, rider_capacity: config.capacity },
-  });
-  const { items } = await api(`/api/restaurants/${restaurant.id}/menu`, { token: restaurant.token });
-  session = { riders, restaurant, origin, zone, orders: [] };
-  log(`${riders.length} synthetic riders, restaurant and customers created`);
-  for (let index = 0; index < orderCount; index++) {
-    const customer = customers[index];
-    const dropoff = zone.dropoffs[index];
-    const order = await api("/api/orders", {
-      method: "POST", token: customer.token, headers: { "Idempotency-Key": crypto.randomUUID() },
-      body: { restaurant_id: restaurant.id, delivery_location: dropoff, items: [{ menu_item_id: items[0].id, quantity: 1 }] },
+  // Create one restaurant and rider in each independent road fixture.
+  // Dispatch still chooses and offers to riders through the normal queue.
+  const zones = chooseFleetZones(config.riders, previousZones);
+  session = { riders: [], groups: [], orders: [], verifiedAssignments: new Map() };
+  for (const zone of zones) {
+    const { riders: [actor], restaurants: [restaurant], customers } = await api("/api/eval/actors", {
+      method: "POST", body: { riders: 1, restaurants: 1, customers: config.capacity,
+        near: { lat: zone.origin.latitude, lng: zone.origin.longitude }, rider_capacity: config.capacity },
     });
-    const entry = { ...order, customer, dropoff };
-    session.orders.push(entry);
-    const option = el("option", `${orderName(order.id)} · ${short(order.id)}`);
-    option.value = order.id;
-    $("support-order").append(option);
-    log(`${orderName(order.id)} created`);
-    const controller = new AbortController();
-    controllers.push(controller);
-    void streamOrder(entry, controller.signal, snapshot => {
-      if (!controller.signal.aborted) onSnapshot(entry, snapshot);
-    }, status => {
-      if (controller.signal.aborted) return;
-      streams.set(entry.id, status);
-      renderRoute();
-    });
-    render();
+    const rider = { ...actor, zone };
+    const group = { zone, rider, restaurant, orderCount: config.capacity };
+    session.riders.push(rider);
+    session.groups.push(group);
+    await ping(rider, zone.starts[0]);
+    const { items } = await api(`/api/restaurants/${restaurant.id}/menu`, { token: restaurant.token });
+    log(`${riderName(rider.id)} and restaurant created in ${zone.name}`);
+    const dropoffs = demoDropoffs(zone, config.capacity);
+    for (const [index, dropoff] of dropoffs.entries()) {
+      const customer = customers[index];
+      const order = await api("/api/orders", {
+        method: "POST", token: customer.token, headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: { restaurant_id: restaurant.id, delivery_location: dropoff, items: [{ menu_item_id: items[0].id, quantity: 1 }] },
+      });
+      const entry = { ...order, customer, group, dropoff };
+      session.orders.push(entry);
+      const option = el("option", `${orderName(order.id)} · ${zone.name}`);
+      option.value = order.id;
+      $("support-order").append(option);
+      log(`${orderName(order.id)} created in ${zone.name}`);
+      const controller = new AbortController();
+      controllers.push(controller);
+      void streamOrder(entry, controller.signal, snapshot => {
+        if (!controller.signal.aborted) onSnapshot(entry, snapshot);
+      }, status => {
+        if (controller.signal.aborted) return;
+        streams.set(entry.id, status);
+        renderRoute();
+      });
+      render();
+    }
   }
-  await Promise.all(riders.map((rider, index) => ping(rider, zone.starts[index])));
   heartbeat = setInterval(() => {
     // Route simulation owns location during an active drive action. Never
     // race it with a background ping containing an older coordinate.
@@ -376,10 +453,10 @@ async function prepare() {
       await api("/api/payments/webhook", { method: "POST", ...signed });
       log(`${orderName(order.id)} mock payment confirmed`);
     }
-    if (current.status === "PLACED") await change(order.id, session.restaurant.token, "ACCEPTED");
+    if (current.status === "PLACED") await change(order.id, order.group.restaurant.token, "ACCEPTED");
     if (["PLACED", "ACCEPTED"].includes(current.status)) {
       order.readyAt = performance.now();
-      await change(order.id, session.restaurant.token, "READY");
+      await change(order.id, order.group.restaurant.token, "READY");
     }
   }
   phase = 2; controlState(); render();
@@ -408,7 +485,18 @@ async function accept() {
     await refreshPlan();
     if ([...plans.values()].reduce((sum, plan) => sum + plan.order_count, 0) >= session.orders.length) {
       const checks = await Promise.all(session.orders.map(o => api(`/api/orders/${o.id}`, { token: o.customer.token })));
-      if (!checks.every(o => session.riders.some(rider => rider.id === o.assigned_rider_id))) throw new Error("A different active demo may be sharing this rider. Retry in an isolated session.");
+      // The fixture network is intentionally local. Verify the real
+      // asynchronous worker chose the nearby zone rider, rather than faking it.
+      if (!checks.every(check => session.orders.find(order => order.id === check.id)?.group.rider.id === check.assigned_rider_id)) {
+        throw new Error("An order was assigned outside its demo zone. Start a new evaluation session.");
+      }
+      session.verifiedAssignments = new Map(checks.map(check => [check.id, check.assigned_rider_id]));
+      const loads = session.riders.map(rider => ({
+        active: checks.filter(check => check.assigned_rider_id === rider.id).length, capacity: rider.capacity,
+      }));
+      if (loads.some(load => load.active > load.capacity)) throw new Error("Capacity verification failed.");
+      session.peakLoad = loads.reduce((peak, load) => load.active > peak.active ? load : peak, loads[0]);
+      for (const check of checks) snapshots.set(check.id, { ...snapshots.get(check.id), ...check });
       phase = 3; pendingOffers = []; clearInterval(offerPoll);
       controlState(); render();
       notice("All orders accepted. Route plans come directly from the backend.");
@@ -430,8 +518,8 @@ async function drive() {
       plans.set(rider.id, plan); render();
       const stop = plan.route?.stops?.[0];
       if (!stop) break;
-      if (!session.orders.some(o => o.id === stop.order_id)) throw new Error("Unexpected order in the route. Do not drive another demo's orders.");
-      const path = roadPath(session.zone, riderPoints.get(rider.id), stop);
+      if (!session.orders.some(o => o.id === stop.order_id && o.group.rider.id === rider.id)) throw new Error("Unexpected order in the route. Do not drive another demo’s orders.");
+      const path = roadPath(rider.zone, riderPoints.get(rider.id), stop);
       const km = pathLength(path);
       const chunks = splitRoadPath(path, km > 1 ? 3 : km > .25 ? 2 : 1);
       for (const chunk of chunks) {
@@ -450,8 +538,11 @@ async function drive() {
   if (failed) throw failed.reason;
   await refreshPlan();
   const checks = await Promise.all(session.orders.map(o => api(`/api/orders/${o.id}`, { token: o.customer.token })));
-  if (!checks.every(o => o.status === "DELIVERED")) throw new Error("Route is not complete. Retry Drive route.");
-  for (const order of checks) snapshots.set(order.id, { ...snapshots.get(order.id), status: order.status, payment_status: order.payment_status, eta_minutes: null });
+  if (!checks.every(o => o.status === "DELIVERED" && o.payment_status === "SUCCEEDED" &&
+      session.verifiedAssignments.get(o.id) === o.assigned_rider_id)) {
+    throw new Error("Final delivery, payment or assignment verification failed. Inspect the order API.");
+  }
+  for (const order of checks) snapshots.set(order.id, { ...snapshots.get(order.id), status: order.status, payment_status: order.payment_status, assigned_rider_id: order.assigned_rider_id, eta_minutes: null });
   phase = 4; clearInterval(heartbeat); clearInterval(offerPoll);
   pendingOffers = [];
   controlState(); render();
@@ -517,6 +608,7 @@ async function refreshHealth() {
   } finally { healthBusy = false; }
 }
 
+$("focus-overview").addEventListener("click", () => { focusId = null; renderRoute(); });
 $("start").addEventListener("click", () => action(start));
 $("run").addEventListener("click", () => action(run));
 $("prepare").addEventListener("click", () => action(prepare));

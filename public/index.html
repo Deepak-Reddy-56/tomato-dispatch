@@ -45,30 +45,34 @@
     <section class="hero" aria-labelledby="page-title">
       <div>
         <h1 id="page-title">Dispatch control room<span class="brand-dot">.</span></h1>
-        <p>Follow orders from payment to delivery through the live backend. <a class="text-link" href="/app/">Open the role-based application ↗</a></p>
+        <p>Watch dispatch, rider movement and verified delivery results. <a class="text-link" href="/app/">Open the role-based application ↗</a></p>
       </div>
       <div class="hero-actions">
         <label class="scenario-label" for="scenario">Scenario
-          <select id="scenario"><option value="pair">2 orders · 1 rider</option><option value="batch">5 orders · 1 rider</option><option value="fleet">6 orders · 3 riders</option></select>
+          <select id="scenario"><option value="fleet" selected>6 orders · 3 riders · 3 zones</option><option value="pair">2 orders · 1 rider</option><option value="batch">5 orders · 1 rider</option></select>
         </label>
         <button id="start" class="button secondary">Create orders</button>
         <button id="run" class="button primary">Run demo <span aria-hidden="true">→</span></button>
       </div>
     </section>
     <section aria-label="Demo session metrics" class="metrics">
-      <article class="metric"><div class="metric-top"><span>Orders created</span><span class="metric-glyph" aria-hidden="true">☷</span></div><strong id="metric-orders">0</strong><small>Session orders</small></article>
-      <article class="metric"><div class="metric-top"><span>Rider capacity</span><span class="metric-glyph" aria-hidden="true">◉</span></div><strong id="metric-capacity">—</strong><div class="capacity-segments" id="capacity-bars" aria-hidden="true"><i></i><i></i></div><small id="capacity-caption">No rider allocated</small></article>
-      <article class="metric"><div class="metric-top"><span>Dispatch latency</span><span class="metric-glyph" aria-hidden="true">↗</span></div><strong id="metric-dispatch">—</strong><small>Mean client READY → accept</small></article>
-      <article class="metric"><div class="metric-top"><span>Delivered</span><span class="metric-glyph" aria-hidden="true">✓</span></div><strong id="metric-delivered">0</strong><small>Confirmed by order API / SSE</small></article>
+      <article class="metric"><div class="metric-top"><span>Orders created</span></div><strong id="metric-orders">0</strong><small>Session orders</small></article>
+      <article class="metric"><div class="metric-top"><span>Rider capacity</span></div><strong id="metric-capacity">—</strong><div class="capacity-segments" id="capacity-bars" aria-hidden="true"><i></i><i></i></div><small id="capacity-caption">No rider allocated</small></article>
+      <article class="metric"><div class="metric-top"><span>Dispatch latency</span></div><strong id="metric-dispatch">—</strong><small>Mean client READY → accept</small></article>
+      <article class="metric"><div class="metric-top"><span>Delivered</span></div><strong id="metric-delivered">0</strong><small>Confirmed by order API / SSE</small></article>
     </section>
     <section class="workspace" aria-label="Dispatch and tracking">
       <article class="panel routes" id="route">
-        <div class="panel-head"><div><h2>Live route</h2><p>Confirmed simulated GPS · real road geometry</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
+        <div class="panel-head"><div><h2 id="map-title">Live delivery map</h2><p id="map-caption">Confirmed simulated GPS on real Bengaluru roads</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
+        <div id="map-focus" class="map-focus" aria-label="Map view">
+          <button id="focus-overview" type="button" class="focus-overview" aria-pressed="true" disabled>All zones</button>
+          <div id="rider-focus" class="rider-focus"></div>
+        </div>
         <div class="map-wrap">
           <canvas id="map" role="img" aria-label="Live map of simulated riders and actual backend pickup and delivery coordinates."></canvas>
           <div id="map-placeholder" class="map-empty"><span class="map-symbol" aria-hidden="true">↝</span><strong>No active route</strong><span>Create orders to initialize riders on the street map.</span></div>
           <div class="map-status"><span class="indicator" aria-hidden="true"></span><span id="stream-status">Awaiting session</span></div>
-          <div class="map-key" aria-label="Route legend"><span><img src="/demo/rider-marker.webp" alt="" width="24" height="24"> Rider</span><span><i class="red"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
+          <div id="route-legend" class="map-key" aria-label="Route legend"><span><img src="/demo/rider-marker.webp" alt="" width="24" height="24"> Rider</span><span><i class="red"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
         </div>
         <div class="map-controls">
           <button id="street-map" class="button secondary" aria-pressed="true" disabled>Hide street map</button>
@@ -80,28 +84,40 @@
           <a id="routing-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" hidden>Road data © OpenStreetMap contributors</a>
           <a id="routing-engine" href="https://project-osrm.org/" target="_blank" rel="noreferrer" hidden>OSRM</a>
         </div>
+        <div class="map-hint" id="map-hint">Create a session to inspect individual rider routes.</div>
         <div class="route-summary">
-          <div><span class="label-text">Assigned rider</span><strong id="rider-identity">—</strong></div>
+          <div><span class="label-text">Map view</span><strong id="rider-identity">—</strong></div>
           <div><span class="label-text">Backend route estimate</span><strong id="route-distance">—</strong></div>
           <div><span class="label-text">Latest location</span><strong id="rider-location">—</strong></div>
         </div>
-        <div class="subsection">
-          <div class="section-title"><h3>Planned stops</h3><span id="route-description" class="subtle">Awaiting accepted offers</span></div>
+        <details class="subsection route-details" id="route-details">
+          <summary>Planned stops <span id="route-stop-count" class="subtle"></span></summary>
+          <div class="section-title"><h3 class="sr-only">Planned stops</h3><span id="route-description" class="subtle">Awaiting accepted offers</span></div>
           <ol id="stops" class="stops"><li class="empty">No route has been returned yet.</li></ol>
-        </div>
-        <div class="subsection offers-section">
-          <div class="section-title"><h3>Pending offers</h3><span id="offer-count" class="subtle">—</span></div>
+        </details>
+        <details class="subsection offers-section">
+          <summary>Pending offers <span id="offer-count" class="subtle">—</span></summary>
           <ul id="offers" class="offers"><li class="empty">No offers for this session.</li></ul>
-        </div>
+        </details>
       </article>
       <article class="panel flow" id="lifecycle">
-        <div class="panel-head"><div><h2>Order lifecycle</h2><p>Step through customer, restaurant and rider actions.</p></div><span id="phase-badge" class="pill neutral">Not started</span></div>
+        <div class="panel-head"><div><h2>Walkthrough</h2><p>Follow the order lifecycle in three steps.</p></div><span id="phase-badge" class="pill neutral">Not started</span></div>
         <div class="step-controls">
-          <button id="prepare" disabled><span class="step-icon" aria-hidden="true">01</span><span>Pay &amp; prepare<small>Sign mock payments, mark orders READY</small></span><b data-step-state aria-hidden="true">→</b></button>
-          <button id="accept" disabled><span class="step-icon" aria-hidden="true">02</span><span>Accept offers<small>Reserve and confirm rider assignments</small></span><b data-step-state aria-hidden="true">→</b></button>
-          <button id="drive" disabled><span class="step-icon" aria-hidden="true">03</span><span>Drive route<small>Send pings, pick up and deliver</small></span><b data-step-state aria-hidden="true">→</b></button>
+          <button id="prepare" disabled><span class="step-icon" aria-hidden="true">1</span><span>Pay &amp; prepare<small>Sign mock payments, mark orders READY</small></span><b data-step-state aria-hidden="true">→</b></button>
+          <button id="accept" disabled><span class="step-icon" aria-hidden="true">2</span><span>Accept offers<small>Reserve and confirm rider assignments</small></span><b data-step-state aria-hidden="true">→</b></button>
+          <button id="drive" disabled><span class="step-icon" aria-hidden="true">3</span><span>Drive route<small>Send pings, pick up and deliver</small></span><b data-step-state aria-hidden="true">→</b></button>
         </div>
         <div id="notice" class="notice" role="status" aria-live="polite">Choose Run demo for the full sequence, or Create orders to step through it yourself.</div>
+        <section id="session-results" class="session-results" aria-labelledby="results-title">
+          <div class="results-heading"><h3 id="results-title">Session results</h3><span id="results-state" class="pill neutral">Not started</span></div>
+          <progress id="delivery-progress" class="results-progress" aria-label="Delivered orders" value="0" max="1"></progress>
+          <dl class="result-list">
+            <div><dt>Verified assignments</dt><dd id="result-assigned">—</dd></div>
+            <div><dt>Confirmed delivery</dt><dd id="result-delivered">—</dd></div>
+            <div><dt>Peak assigned load</dt><dd id="result-load">—</dd></div>
+          </dl>
+          <p id="result-note">Results appear as the backend confirms each stage.</p>
+        </section>
         <div class="order-list-header"><h3>Session orders</h3><span id="order-count" class="subtle">0 orders</span></div>
         <div id="orders" class="orders"><div class="order-empty"><span aria-hidden="true">☷</span><strong>No orders yet</strong><p>Your order states, payments and ETAs appear here.</p></div></div>
       </article>

@@ -141,7 +141,7 @@ function drawTiles(ctx, width, height, view, state, canvas) {
 }
 
 export function drawRoute(canvas, options) {
-  const { origin, rider, riders = [], orders = [], stops = [], roadPaths = [], motionPaths = {}, delivered = new Set(), streetMap = false, onMapStatus, sessionKey } = options;
+  const { origin, origins = [], extentPoints = [], overview = false, rider, riders = [], orders = [], stops = [], roadPaths = [], motionPaths = {}, delivered = new Set(), streetMap = false, onMapStatus, sessionKey } = options;
   let state = canvases.get(canvas);
   if (!state) { state = { tiles: new Map(), markers: new Map(), last: null, frame: 0 }; canvases.set(canvas, state); }
   if (state.sessionKey !== sessionKey) {
@@ -169,7 +169,7 @@ export function drawRoute(canvas, options) {
   for (let y = 12; y < height; y += 28) {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
   }
-  const points = [origin, rider, ...riders.map(r => r.point), ...orders.map(o => o.dropoff), ...stops, ...roadPaths.flatMap(p => p.points), ...Object.values(motionPaths).flat()].filter(Boolean);
+  const points = [origin, ...origins, ...extentPoints, rider, ...riders.map(r => r.point), ...orders.map(o => o.dropoff), ...stops, ...roadPaths.flatMap(p => p.points), ...Object.values(motionPaths).flat()].filter(Boolean);
   if (!points.length) {
     onMapStatus?.(streetMap ? "Street map loads when the demo starts" : "Geographic preview · street map off");
     return;
@@ -221,15 +221,15 @@ export function drawRoute(canvas, options) {
     ctx.fillStyle = "#fff"; ctx.fillRect(box.x, box.y, box.w, box.h);
     ctx.fillStyle = "#283d2f"; ctx.fillText(text, box.x + box.w / 2, box.y + 12);
   }
-  function marker(point, color, text, below = false) {
+  function marker(point, color, text, below = false, radius = 8) {
     const [x, y] = xy(point);
-    ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();
-    label(x, y, text, below);
+    if (text) label(x, y, text, below);
   }
   // Small same-origin original 3D-style figurine. Fall back to the compact
   // vector glyph if the asset is unavailable; GPS and ETA remain independent.
-  function scooter(point, text, facing) {
+  function scooter(point, text, facing, color) {
     if (!state.sprite) {
       const sprite = new Image();
       state.sprite = { image: sprite, status: "loading" };
@@ -239,26 +239,27 @@ export function drawRoute(canvas, options) {
     }
     const [x, y] = xy(point);
     if (state.sprite.status === "loaded") {
-      const size = width < 420 ? 58 : 70;
+      const size = overview ? (width < 420 ? 42 : 53) : (width < 420 ? 58 : 70);
       // Ground contact is the geographic coordinate; the figurine is raised
       // above it, keeping its helmet, wheels and delivery box visible.
       ctx.save();
       ctx.translate(x, y);
-      ctx.fillStyle = "#213c3030";
-      ctx.beginPath(); ctx.ellipse(0, 0, 14, 5, 0, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = color ?? "#213c3030";
+      ctx.beginPath(); ctx.ellipse(0, 0, overview ? 11 : 14, 5, 0, 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.scale(facing === -1 ? -1 : 1, 1);
       ctx.drawImage(state.sprite.image, -size / 2, -size + 7, size, size);
       ctx.restore();
       label(x, y, text, false, -size + 1);
       return;
     }
-    fallbackScooter(point, text);
+    fallbackScooter(point, text, color);
   }
-  function fallbackScooter(point, text) {
+  function fallbackScooter(point, text, color) {
     const [x, y] = xy(point);
     ctx.save(); ctx.translate(x, y);
     ctx.fillStyle = "#21674722"; ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#176448"; ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = color ?? "#176448"; ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
     for (const wheel of [-7, 7]) {
       ctx.beginPath(); ctx.arc(wheel, 5, 3, 0, Math.PI * 2); ctx.stroke();
@@ -269,14 +270,15 @@ export function drawRoute(canvas, options) {
     label(x, y, text, false);
   }
   if (origin) marker(origin, "#cc432e", "Pickup", true);
+  for (const point of origins) marker(point, "#cc432e", null, false, 4);
   orders.forEach((order, index) => marker(order.dropoff,
     delivered.has(order.id) ? "#8a9e91" : "#2555a9",
     order.label ?? (delivered.has(order.id) ? `Drop ${index + 1} ✓` : `Drop ${index + 1}`), index === 0));
   const visibleRiders = rider ? [{ point: rider, label: "Rider" }] : riders;
-  const keys = new Set(visibleRiders.map(marker => marker.label));
+  const keys = new Set(visibleRiders.map(marker => marker.key ?? marker.label));
   for (const key of state.markers.keys()) if (!keys.has(key)) state.markers.delete(key);
-  visibleRiders.forEach(({ point, label: name }) => {
-    const position = animatedPosition(canvas, state, name, point, motionPaths[name]);
-    scooter(position, name, state.markers.get(name)?.facing);
+  visibleRiders.forEach(({ point, label: name, key = name, color }) => {
+    const position = animatedPosition(canvas, state, key, point, motionPaths[key]);
+    scooter(position, name, state.markers.get(key)?.facing, color);
   });
 }
