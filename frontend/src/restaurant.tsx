@@ -5,6 +5,7 @@ import { json, type Item } from "./api";
 import { useAuth } from "./auth";
 import { MenuPhotoEditor } from "./menuPhoto";
 import { MenuPrice } from "./menuPrice";
+import { MenuPriceEditor } from "./menuPriceEditor";
 import { RestaurantPromotions } from "./restaurantPromotions";
 import { RestaurantAnalytics } from "./restaurantAnalytics";
 import {
@@ -84,7 +85,7 @@ export function Restaurant({ section }: ViewProps) {
       </section>}
       {section === "analytics" && <RestaurantAnalytics/>}
       {section === "menu" && <section className="page-section" id="menu">
-        <PageHead title="Menu" subtitle="Pause a dish when it sells out. Customers see the change straight away."/>
+        <PageHead title="Menu" subtitle="Update dish prices or pause a dish when it sells out."/>
         <div className="with-aside">
           <div className="aside-main">
             {items.length > 0 && <div className="segmented" role="group" aria-label="Filter dishes">
@@ -102,6 +103,7 @@ export function Restaurant({ section }: ViewProps) {
                 <div className="item-details">
                   <strong>{item.name}</strong>
                   <MenuPrice item={item}/>
+                  <MenuPriceEditor item={item}/>
                   <span className={item.available ? "badge green" : "badge unavailable"}>{item.available ? "Available" : "Unavailable"}</span>
                 </div>
                 <button type="button" className={item.available ? "secondary" : "success-action"} disabled={availability.isPending}

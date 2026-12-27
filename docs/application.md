@@ -162,6 +162,19 @@ The application uses INR (₹) with Indian digit grouping and two decimal places
 
 Money is in integer paise (UI shows ₹). Percentage savings are rounded down to a whole paise. No promotion stacking, margin predictions, inventory forecasting or automatic discount publishing is supported. Historical lines predating this migration retain their original sold price and have no known discount history. The commerce API is role-scoped, requires a revocable application session, uses parameterized SQL and rate limits analytics (20/min), promotion edits (30/min) and deals (60/min) by actor.
 
+## Edit menu prices
+
+In **Menu**, choose **Edit price** on a dish and save the new base price in rupees
+(₹0.01–₹10,000, at most two decimals). The API accepts integer paise and requires
+the owning restaurant's approved application session, with 30 edits/minute.
+The new base price applies to future checkouts; a current percentage discount
+and its original expiry remain unchanged. If the new price would make the
+discount smaller than one paise, end or change the promotion first. Existing
+orders, idempotent retries, payment totals and paid receipts retain their
+original immutable unit price and base price. Checkout and price edits lock the
+same menu row, so a concurrent checkout observes a consistent catalog price.
+Customer menus and deals refresh through their existing catalog queries.
+
 ## Temporary menu availability
 
 Approved restaurants can mark individual active items **Unavailable** (sold out or
@@ -206,6 +219,7 @@ Cookie-mutation endpoints require the same Origin.
 | GET /api/portal/admin/summary | Application admin |
 | POST /api/portal/menu | Application restaurant: name, price_cents |
 | GET /api/portal/restaurant/analytics | Application restaurant only; own aggregates, optional days=7 or 30 |
+| PUT /api/portal/menu/:id/price | Application restaurant, own active item; integer base price_cents 1–1000000 |
 | PUT /api/portal/menu/:id/availability | Application restaurant, own active item; boolean available |
 | PUT /api/portal/menu/:id/promotion | Application restaurant, own active item; discount_percent=1–50, duration_hours=1–168 |
 | DELETE /api/portal/menu/:id/promotion | Application restaurant, own active item; remove the discount |

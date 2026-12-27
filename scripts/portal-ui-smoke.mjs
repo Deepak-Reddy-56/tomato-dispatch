@@ -163,6 +163,20 @@ try {
     .getByText("Menu item added.", { exact: true })
     .waitFor({ timeout: 20000 });
   const photoItem = restaurant.locator(".availability-row").filter({ hasText: "Demo bowl " + suffix.slice(0, 5) });
+  // Edit the actual base price, verify it is shown, then restore the existing
+  // smoke fixture's ₹5 price before testing the 20% discount and checkout.
+  await noOverflow(restaurant, 390);
+  await photoItem.getByRole("button", { name: /Edit price:/ }).click();
+  await photoItem.getByLabel("New base price (₹)").fill("6.50");
+  await photoItem.getByRole("button", { name: "Save price" }).click();
+  await photoItem.getByText("₹6.50", { exact: true }).waitFor({ timeout: 20000 });
+  await photoItem.getByText("Price updated.", { exact: true }).waitFor();
+  await photoItem.getByRole("button", { name: /Edit price:/ }).click();
+  await photoItem.getByLabel("New base price (₹)").fill("5.00");
+  await noOverflow(restaurant, 390);
+  await photoItem.getByRole("button", { name: "Save price" }).click();
+  await photoItem.getByText("₹5.00", { exact: true }).waitFor({ timeout: 20000 });
+
   const image = await (await import("sharp")).default({create:{width:40,height:40,channels:3,background:"#b93f2b"}}).png().toBuffer();
   await photoItem.locator("input[type=file]").setInputFiles({name:"test.png",mimeType:"image/png",buffer:image});
   await photoItem.locator("img").waitFor({timeout:20000});

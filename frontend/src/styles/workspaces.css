@@ -112,3 +112,10 @@
   .data-table th, .data-table td { padding-inline: 10px; font-size: .86rem; }
   .column-track { height: 150px; }
 }
+
+/* Inline price editor stays within the catalog row at narrow widths. */
+.menu-price-editor { width: 100%; min-width: 0; display: grid; gap: 5px; }
+.menu-price-editor .form { gap: 8px; max-width: 280px; }
+.menu-price-editor > button { justify-self: start; }
+.price-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.price-editor-actions button { flex: 1 1 105px; }
