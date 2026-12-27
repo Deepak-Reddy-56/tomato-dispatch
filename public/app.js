@@ -1,12 +1,14 @@
 import { createClient, HttpError, isTerminal, percentile95, signMockPayment, sleep, streamOrder } from "./client.js";
-import { drawRoute } from "./route-map.js";
+import { drawRoute, pathLength } from "./route-map.js";
+import { chooseDemoZone, roadPath, roadRoute, splitRoadPath } from "./demo-roads.js";
 
 const $ = id => document.getElementById(id);
 const scenario = () => ({pair: { riders: 1, capacity: 2 }, batch: { riders: 1, capacity: 5 }, fleet: { riders: 3, capacity: 2 }})[$("scenario").value];
 const stages = ["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED"];
 const stageLabels = ["Placed", "Accepted", "Ready", "Picked up", "Delivered"];
 const phaseLabels = ["Not started", "Orders created", "Ready", "Assigned", "Complete"];
-const center = { latitude: 12.93, longitude: 77.65 };
+const routeColors = ["#28754f", "#315db5", "#ad5d1d"];
+const motionByRider = new Map();
 let session = null, phase = 0, running = false, creating = false, asking = false;
 let heartbeat, offerPoll, healthPoll, heartbeatBusy = false, offersBusy = false, healthBusy = false;
 let controllers = [], plans = new Map(), pendingOffers = [], riderPoints = new Map(), lastPing = null;
@@ -195,10 +197,36 @@ function renderRoute() {
   $("street-map").textContent = streetMap ? "Hide street map" : "Show street map";
   $("street-map").setAttribute("aria-pressed", String(streetMap));
   $("map-attribution").hidden = !streetMap || !session;
+  const roadPaths = [], motionPaths = {};
+  let routeUnavailable = false;
+  for (const [index, rider] of riders.entries()) {
+    const label = riders.length === 1 ? "Rider" : "Rider " + (index + 1);
+    const motion = motionByRider.get(rider.id);
+    if (motion) motionPaths[label] = motion;
+    const stops = plans.get(rider.id)?.route?.stops ?? [];
+    const point = riderPoints.get(rider.id);
+    if (!point || !stops.length) continue;
+    // Only this session's synthetic stops can be displayed on its road network.
+    if (stops.some(stop => !session.orders.some(order => order.id === stop.order_id))) {
+      routeUnavailable = true; continue;
+    }
+    try {
+      const planned = roadRoute(session.zone, point, stops);
+      // Keep the latest acknowledged motion visible while the sprite catches
+      // up; this also avoids a moving marker falling outside the fitted view.
+      roadPaths.push({ points: motion?.length > 1 ? [...motion, ...planned.slice(1)] : planned,
+        color: routeColors[index % routeColors.length] });
+    } catch { routeUnavailable = true; }
+  }
+  $("road-replay").textContent = session ? routeUnavailable
+    ? "Road replay unavailable for a stop"
+    : session.zone.name + " · recorded road geometry" : "Road replay begins with a demo session";
+  $("routing-attribution").hidden = !session;
+  $("routing-engine").hidden = !session;
   drawRoute($("map"), {
     origin: session?.origin, rider: riders.length === 1 ? location : null,
     riders: riders.length > 1 ? markers : [], orders: session?.orders,
-    stops: riders.length === 1 ? plans.get(riders[0].id)?.route?.stops : [],
+    roadPaths, motionPaths,
     delivered: new Set((session?.orders ?? []).filter(o => snapshots.get(o.id)?.status === "DELIVERED").map(o => o.id)),
     streetMap, sessionKey: riders[0]?.id, onMapStatus: message => { $("map-mode").textContent = message; },
   });
@@ -232,7 +260,7 @@ function onSnapshot(order, next) {
   snapshots.set(order.id, next);
   render();
 }
-async function ping(rider, point) {
+async function ping(rider, point, motion = null) {
   const current = session;
   if (!current) return;
   await api(`/api/riders/${rider.id}/location`, {
@@ -240,6 +268,8 @@ async function ping(rider, point) {
   });
   if (session !== current) return;
   riderPoints.set(rider.id, point);
+  if (motion) motionByRider.set(rider.id, motion);
+  else motionByRider.delete(rider.id);
   lastPing = new Date();
   renderRoute(); renderDiagnostics();
 }
@@ -275,8 +305,8 @@ function stopSession() {
 async function start() {
   stopSession();
   while (heartbeatBusy || offersBusy) await sleep(50);
-  const previousOrigin = session?.origin;
-  session = null; phase = 0; plans.clear(); riderPoints.clear(); lastPing = null;
+  const previousZone = session?.zone.name;
+  session = null; phase = 0; plans.clear(); riderPoints.clear(); motionByRider.clear(); lastPing = null;
   snapshots.clear(); streams.clear(); acceptedTimes.clear(); pendingOffers = [];
   events = []; requestTimes = []; requestCount = 0; requestErrors = 0;
   creating = true;
@@ -287,21 +317,19 @@ async function start() {
   const config = scenario(), orderCount = config.riders * config.capacity;
   notice(`Creating evaluation actors and ${orderCount} unpaid orders…`);
   controlState(); render(); renderActivity();
-  // Vary the synthetic pickup zone to reduce interference across demo tabs;
-  // this is not a guarantee of isolation from other users of the public hook.
-  let origin = { latitude: center.latitude + (Math.random() - .5) * .06, longitude: center.longitude + (Math.random() - .5) * .06 };
-  if (previousOrigin && Math.hypot(origin.latitude - previousOrigin.latitude, origin.longitude - previousOrigin.longitude) < .025) {
-    origin = { latitude: previousOrigin.latitude < center.latitude ? center.latitude + .03 : center.latitude - .03, longitude: origin.longitude };
-  }
+  // Randomly select an actual road fixture, avoiding the previous session's
+  // pickup zone. Public evaluation actors can still overlap across browsers.
+  const zone = chooseDemoZone(previousZone);
+  const origin = zone.origin;
   const { riders, restaurants: [restaurant], customers } = await api("/api/eval/actors", {
     method: "POST", body: { riders: config.riders, restaurants: 1, customers: orderCount, near: { lat: origin.latitude, lng: origin.longitude }, rider_capacity: config.capacity },
   });
   const { items } = await api(`/api/restaurants/${restaurant.id}/menu`, { token: restaurant.token });
-  session = { riders, restaurant, origin, orders: [] };
+  session = { riders, restaurant, origin, zone, orders: [] };
   log(`${riders.length} synthetic riders, restaurant and customers created`);
   for (let index = 0; index < orderCount; index++) {
     const customer = customers[index];
-    const dropoff = { latitude: origin.latitude + .009 + index * .00065, longitude: origin.longitude + .011 + index * .00065 };
+    const dropoff = zone.dropoffs[index];
     const order = await api("/api/orders", {
       method: "POST", token: customer.token, headers: { "Idempotency-Key": crypto.randomUUID() },
       body: { restaurant_id: restaurant.id, delivery_location: dropoff, items: [{ menu_item_id: items[0].id, quantity: 1 }] },
@@ -323,7 +351,7 @@ async function start() {
     });
     render();
   }
-  await Promise.all(riders.map((rider, index) => ping(rider, { latitude: origin.latitude - index * .0004, longitude: origin.longitude - index * .0004 })));
+  await Promise.all(riders.map((rider, index) => ping(rider, zone.starts[index])));
   heartbeat = setInterval(() => {
     // Route simulation owns location during an active drive action. Never
     // race it with a background ping containing an older coordinate.
@@ -391,7 +419,7 @@ async function accept() {
   throw new Error("Offers were not available in time. Retry acceptance or inspect the rider offers API.");
 }
 async function drive() {
-  notice("Sending simulated rider pings and following the backend pickup/dropoff sequence…");
+  notice("Following recorded Bengaluru roads and sending confirmed rider pings in backend stop order…");
   // If a heartbeat was already in flight, let it finish first.
   while (heartbeatBusy) await sleep(100);
   // Independently advance each rider. Every simulated movement is acknowledged
@@ -403,11 +431,17 @@ async function drive() {
       const stop = plan.route?.stops?.[0];
       if (!stop) break;
       if (!session.orders.some(o => o.id === stop.order_id)) throw new Error("Unexpected order in the route. Do not drive another demo's orders.");
-      const from = riderPoints.get(rider.id);
-      for (let step = 1; step <= 2; step++) {
-        await sleep(2500);
-        await ping(rider, { latitude: from.latitude + (stop.latitude - from.latitude) * step / 2, longitude: from.longitude + (stop.longitude - from.longitude) * step / 2 });
+      const path = roadPath(session.zone, riderPoints.get(rider.id), stop);
+      const km = pathLength(path);
+      const chunks = splitRoadPath(path, km > 1 ? 3 : km > .25 ? 2 : 1);
+      for (const chunk of chunks) {
+        // Accelerated demonstration; no actual travel times are represented.
+        // Acknowledged samples are on real road geometry. All intervening bends
+        // remain in the motion path, rather than drawing a chord between pings.
+        await sleep(km ? 2500 : 300);
+        await ping(rider, chunk.at(-1), chunk);
       }
+      if (km) await sleep(2000); // finish visual arrival before the status changes
       await change(stop.order_id, rider.token, stop.action === "PICKUP" ? "PICKED_UP" : "DELIVERED");
       log(`Rider ${session.riders.indexOf(rider) + 1} · ${orderName(stop.order_id)} · ${stop.action === "PICKUP" ? "Pickup confirmed" : "Delivery confirmed"}`);
     }

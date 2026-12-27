@@ -5,6 +5,8 @@ export type MapOptions = {
   riders?: { point: GeoPoint; label: string }[];
   orders?: { id: string; dropoff: GeoPoint; label?: string }[];
   stops?: GeoPoint[];
+  roadPaths?: { points: GeoPoint[]; color: string }[];
+  motionPaths?: Record<string, GeoPoint[]>;
   delivered?: Set<string>;
   streetMap?: boolean;
   sessionKey?: string;
@@ -12,3 +14,5 @@ export type MapOptions = {
 };
 export function project(point: GeoPoint, zoom: number): { x: number; y: number };
 export function drawRoute(canvas: HTMLCanvasElement, options: MapOptions): void;
+export function pathLength(points: GeoPoint[]): number;
+export function pointAlongPath(points: GeoPoint[], fraction: number): GeoPoint;

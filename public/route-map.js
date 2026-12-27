@@ -7,6 +7,31 @@ const canvases = new WeakMap();
 // Vite bundles the same WebP into the portal; the demo serves it explicitly.
 const RIDER_SPRITE = new URL('./rider-marker.webp', import.meta.url).href;
 
+// Geographic segment lengths and distance-based interpolation for road replay.
+const radians = degrees => degrees * Math.PI / 180;
+function segmentLength(a, b) {
+  return 6371 * Math.hypot(radians(b.latitude - a.latitude),
+    radians(b.longitude - a.longitude) * Math.cos(radians((a.latitude + b.latitude) / 2)));
+}
+export function pathLength(points) {
+  return points.slice(1).reduce((total, p, i) => total + segmentLength(points[i], p), 0);
+}
+export function pointAlongPath(points, fraction) {
+  if (points.length < 2 || fraction <= 0) return points[0];
+  if (fraction >= 1) return points.at(-1);
+  let remaining = pathLength(points) * fraction;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], length = segmentLength(a, b);
+    if (length > 0 && remaining <= length) {
+      const t = remaining / length;
+      return { latitude: a.latitude + (b.latitude - a.latitude) * t,
+        longitude: a.longitude + (b.longitude - a.longitude) * t };
+    }
+    remaining -= length;
+  }
+  return points.at(-1);
+}
+
 export function project(point, zoom) {
   const size = TILE * 2 ** zoom;
   const lat = Math.max(-MAX_LAT, Math.min(MAX_LAT, point.latitude)) * Math.PI / 180;
@@ -39,7 +64,7 @@ function schedule(canvas, state) {
 
 // Display transitions only between two acknowledged samples, never predict
 // future location. Reduced-motion users get the exact new sample immediately.
-function animatedPosition(canvas, state, key, point) {
+function animatedPosition(canvas, state, key, point, motionPath) {
   const now = performance.now();
   const previous = state.markers.get(key);
   if (!previous || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -48,14 +73,24 @@ function animatedPosition(canvas, state, key, point) {
       facing: Math.abs(delta) > 0.000005 ? Math.sign(delta) : (previous?.facing ?? 1) });
     return point;
   }
-  const t = Math.min(1, (now - previous.at) / 650);
-  const current = { latitude: previous.from.latitude + (previous.to.latitude - previous.from.latitude) * t,
-    longitude: previous.from.longitude + (previous.to.longitude - previous.from.longitude) * t };
+  const t = Math.min(1, (now - previous.at) / (previous.duration ?? 650));
+  const current = previous.path ? pointAlongPath(previous.path, t) :
+    { latitude: previous.from.latitude + (previous.to.latitude - previous.from.latitude) * t,
+      longitude: previous.from.longitude + (previous.to.longitude - previous.from.longitude) * t };
+  if (previous.path && t < 1) {
+    const ahead = pointAlongPath(previous.path, Math.min(1, t + .02));
+    const delta = ahead.longitude - current.longitude;
+    if (Math.abs(delta) > 0.000001) previous.facing = Math.sign(delta);
+  }
   if (previous.to.latitude !== point.latitude || previous.to.longitude !== point.longitude) {
     // The original sprite faces right; mirror only for a meaningful
     // confirmed east/west displacement, never spin the upright figurine.
     const delta = point.longitude - previous.to.longitude;
-    state.markers.set(key, { from: current, to: point, at: now,
+    // Synthetic demo provides a known road segment only after its endpoint
+    // has been acknowledged. For actual GPS, retain the original interpolation.
+    const path = motionPath?.length > 1 ? motionPath : null;
+    state.markers.set(key, { from: path ? path[0] : current, to: point, at: now,
+      path, duration: path ? 2000 : 650,
       facing: Math.abs(delta) > 0.000005 ? Math.sign(delta) : previous.facing });
     schedule(canvas, state);
   } else if (t < 1) schedule(canvas, state);
@@ -106,7 +141,7 @@ function drawTiles(ctx, width, height, view, state, canvas) {
 }
 
 export function drawRoute(canvas, options) {
-  const { origin, rider, riders = [], orders = [], stops = [], delivered = new Set(), streetMap = false, onMapStatus, sessionKey } = options;
+  const { origin, rider, riders = [], orders = [], stops = [], roadPaths = [], motionPaths = {}, delivered = new Set(), streetMap = false, onMapStatus, sessionKey } = options;
   let state = canvases.get(canvas);
   if (!state) { state = { tiles: new Map(), markers: new Map(), last: null, frame: 0 }; canvases.set(canvas, state); }
   if (state.sessionKey !== sessionKey) {
@@ -134,7 +169,7 @@ export function drawRoute(canvas, options) {
   for (let y = 12; y < height; y += 28) {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
   }
-  const points = [origin, rider, ...riders.map(r => r.point), ...orders.map(o => o.dropoff), ...stops].filter(Boolean);
+  const points = [origin, rider, ...riders.map(r => r.point), ...orders.map(o => o.dropoff), ...stops, ...roadPaths.flatMap(p => p.points), ...Object.values(motionPaths).flat()].filter(Boolean);
   if (!points.length) {
     onMapStatus?.(streetMap ? "Street map loads when the demo starts" : "Geographic preview · street map off");
     return;
@@ -147,19 +182,44 @@ export function drawRoute(canvas, options) {
     const p = project(point, view.zoom);
     return [p.x - view.left, p.y - view.top];
   };
-  if (rider && stops.length) {
+  for (const { points: path, color } of roadPaths) {
+    if (path.length < 2) continue;
+    ctx.beginPath(); ctx.moveTo(...xy(path[0]));
+    for (const point of path.slice(1)) ctx.lineTo(...xy(point));
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 6; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = 3.5; ctx.stroke();
+  }
+  if (!roadPaths.length && rider && stops.length) {
     ctx.beginPath(); ctx.moveTo(...xy(rider));
     for (const stop of stops) ctx.lineTo(...xy(stop));
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 6; ctx.lineJoin = "round"; ctx.stroke();
     ctx.strokeStyle = "#28754f"; ctx.lineWidth = 3; ctx.setLineDash([7, 6]); ctx.stroke(); ctx.setLineDash([]);
   }
+  const labelBoxes = [];
   function label(x, y, text, below, offset = below ? 26 : -24) {
     ctx.font = "650 11px system-ui"; ctx.textAlign = "center";
     const w = Math.min(width - 12, ctx.measureText(text).width + 14);
-    const lx = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, x));
-    const ly = Math.max(13, Math.min(height - 11, y + offset));
-    ctx.fillStyle = "#fff"; ctx.fillRect(lx - w / 2, ly - 11, w, 18);
-    ctx.fillStyle = "#283d2f"; ctx.fillText(text, lx, ly + 1);
+    // Fleet dropoffs can be close together. Stagger labels rather than
+    // overlapping them or moving geographic markers away from their GPS.
+    const preferred = [[0, offset], [w / 2 + 12, offset], [-w / 2 - 12, offset],
+      [0, offset + 22], [0, offset - 22], [w + 15, offset + 22], [-w - 15, offset - 22]];
+    let box;
+    for (const [dx, dy] of preferred) {
+      const lx = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, x + dx));
+      const ly = Math.max(13, Math.min(height - 11, y + dy));
+      const candidate = { x: lx - w / 2, y: ly - 11, w, h: 18 };
+      if (!labelBoxes.some(p => candidate.x < p.x + p.w + 3 && candidate.x + w + 3 > p.x &&
+          candidate.y < p.y + p.h + 3 && candidate.y + 21 > p.y)) {
+        box = candidate; break;
+      }
+    }
+    // All positions remain visible even when dense labels cannot fit. The
+    // list below the map retains the full stop order and rider assignments.
+    if (!box) return;
+    labelBoxes.push(box);
+    ctx.fillStyle = "#fff"; ctx.fillRect(box.x, box.y, box.w, box.h);
+    ctx.fillStyle = "#283d2f"; ctx.fillText(text, box.x + box.w / 2, box.y + 12);
   }
   function marker(point, color, text, below = false) {
     const [x, y] = xy(point);
@@ -216,7 +276,7 @@ export function drawRoute(canvas, options) {
   const keys = new Set(visibleRiders.map(marker => marker.label));
   for (const key of state.markers.keys()) if (!keys.has(key)) state.markers.delete(key);
   visibleRiders.forEach(({ point, label: name }) => {
-    const position = animatedPosition(canvas, state, name, point);
+    const position = animatedPosition(canvas, state, name, point, motionPaths[name]);
     scooter(position, name, state.markers.get(name)?.facing);
   });
 }

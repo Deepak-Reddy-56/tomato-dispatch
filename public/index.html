@@ -63,21 +63,26 @@
     </section>
     <section class="workspace" aria-label="Dispatch and tracking">
       <article class="panel routes" id="route">
-        <div class="panel-head"><div><h2>Live route</h2><p>Actual confirmed coordinates · simulated movements</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
+        <div class="panel-head"><div><h2>Live route</h2><p>Confirmed simulated GPS · real road geometry</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
         <div class="map-wrap">
           <canvas id="map" role="img" aria-label="Live map of simulated riders and actual backend pickup and delivery coordinates."></canvas>
           <div id="map-placeholder" class="map-empty"><span class="map-symbol" aria-hidden="true">↝</span><strong>No active route</strong><span>Create orders to initialize riders on the street map.</span></div>
           <div class="map-status"><span class="indicator" aria-hidden="true"></span><span id="stream-status">Awaiting session</span></div>
-          <div class="map-key" aria-label="Route legend"><span><i class="green"></i> Rider</span><span><i class="red"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
+          <div class="map-key" aria-label="Route legend"><span><img src="/demo/rider-marker.webp" alt="" width="24" height="24"> Rider</span><span><i class="red"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
         </div>
         <div class="map-controls">
           <button id="street-map" class="button secondary" aria-pressed="true" disabled>Hide street map</button>
           <small id="map-mode">Street map loads when the demo starts</small>
           <a id="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" hidden>© OpenStreetMap contributors</a>
         </div>
+        <div class="map-controls road-replay">
+          <small id="road-replay">Road replay begins with a demo session</small>
+          <a id="routing-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" hidden>Road data © OpenStreetMap contributors</a>
+          <a id="routing-engine" href="https://project-osrm.org/" target="_blank" rel="noreferrer" hidden>OSRM</a>
+        </div>
         <div class="route-summary">
           <div><span class="label-text">Assigned rider</span><strong id="rider-identity">—</strong></div>
-          <div><span class="label-text">Remaining route</span><strong id="route-distance">—</strong></div>
+          <div><span class="label-text">Backend route estimate</span><strong id="route-distance">—</strong></div>
           <div><span class="label-text">Latest location</span><strong id="rider-location">—</strong></div>
         </div>
         <div class="subsection">
@@ -135,7 +140,7 @@
       <details class="data-notice">
         <summary>Demo data &amp; usage notice</summary>
         <p>This is an engineering evaluation, not a real food delivery or payment service. Only synthetic actors, orders and simulated coordinates are created. No real names, addresses, card details or payments are requested.</p>
-        <p>The browser keeps short-lived actor tokens in memory, not cookies or local storage. This dashboard has no analytics, advertising trackers or third-party embeds. The backend retains synthetic fixtures for evaluation and logs request information; do not enter real customer information.</p>
+        <p>The browser keeps short-lived actor tokens in memory, not cookies or local storage. This dashboard has no analytics or advertising trackers. It requests attributed map tiles and uses locally bundled public road geometry; no routing requests are made during the demo. The backend retains synthetic fixtures for evaluation and logs request information; do not enter real customer information.</p>
         <p>The support buttons send preset questions. If the operator later enables a model provider, the question is sent to that provider while order facts remain retrieved by server-side tools. The demo has no real purchases, subscriptions or refunds. Contact the repository maintainer through the GitHub source link for questions.</p>
       </details>
       <span>Fastify · PostgreSQL · Redis · SSE</span>

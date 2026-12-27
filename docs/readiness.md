@@ -35,7 +35,7 @@ practical checklists, not as mandatory features or a certification:
   business details, refund policies or irrelevant consent banners merely to
   check a box. The evaluation data notice is not a production privacy policy
   or legal compliance representation.
-- Attributed OpenStreetMap street tiles load when a synthetic demo session starts; signed-in tracking remains opt-in; no traffic data, external analytics, proprietary images, or copied UI. The fallback schematic uses actual synthetic coordinates. Open Graph metadata targets the current public
+- Attributed OpenStreetMap street tiles load when a synthetic demo session starts; signed-in tracking remains opt-in; no traffic data, external analytics, proprietary images, or copied UI. Locally bundled, attributed OSRM road geometry drives synthetic pings and animation even if tiles fail. Actual signed-in GPS remains untouched. See [road fixtures](demo-road-fixtures.md). Open Graph metadata targets the current public
   hostname; update it if the deployment hostname changes.
 - The single-VM evaluation is not a horizontally scaled production platform.
   Async queue and concurrency safety are already implemented; additional
