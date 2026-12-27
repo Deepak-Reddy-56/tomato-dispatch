@@ -178,7 +178,7 @@ obtain disposable role JWTs with `POST /api/eval/actors`, without an app account
 | Role | How to test the app | Workflow |
 | --- | --- | --- |
 | Customer | Create an account → Order food; use disposable email/password; attest 18+ | Browse approved restaurants, order and mock-pay, track assigned rider on street map (opt-in), confirm receipt, print paid bill, ask support/deals |
-| Restaurant | Create an account → Restaurant; disposable credentials; wait for admin approval | Set pickup location, add menu and WebP photos, mark availability, accept paid orders, mark READY, discounts, own sales analytics and AI |
+| Restaurant | Create an account → Restaurant; disposable credentials; wait for admin approval | Set pickup location, add menu and WebP photos, edit prices, mark availability, accept paid orders, mark READY, discounts, own sales analytics and AI |
 | Rider | Create an account → Deliver food; disposable credentials; attest 18+ | Set personal capacity (1–10; default 2), enable GPS (every 5s), accept/decline offers, pickups, route and delivery request |
 | Admin | Operator provisions privately and enrolls a passkey | Approve restaurant applicants, inspect application summaries/orders and open Live dispatch demo; password **and** passkey required |
 

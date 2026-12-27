@@ -25,6 +25,35 @@ export async function setMenuAvailability(restaurantId: string, itemId: string, 
   return menuDto(item, Date.now(), true);
 }
 
+/** Replace only the catalog's base price; order-item price snapshots are immutable. */
+export async function setMenuPrice(restaurantId: string, itemId: string, priceCents: number) {
+  return withTransaction(async client => {
+    const { rows: [item] } = await client.query<MenuRow>(
+      `SELECT id,name,price_cents,discount_percent,discount_ends_at,available
+       FROM menu_items WHERE id=$1 AND restaurant_id=$2 AND active FOR UPDATE`,
+      [itemId, restaurantId],
+    );
+    if (!item) throw Errors.notFound("Menu item");
+
+    // The same lock serializes promotion edits and checkout's FOR SHARE read.
+    // Keep percentage and expiry unchanged; do not silently invalidate a deal.
+    const now = Date.now();
+    const discount = item.discount_percent ?? 0;
+    const promotionActive = discount > 0 && item.discount_ends_at != null
+      && item.discount_ends_at.getTime() > now;
+    if (promotionActive && !canDiscount(priceCents, discount))
+      throw Errors.conflict("PROMOTION_TOO_SMALL", "End or change the active discount before setting this price.");
+
+    const { rows: [updated] } = await client.query<MenuRow>(
+      `UPDATE menu_items SET price_cents=$3
+       WHERE id=$1 AND restaurant_id=$2 AND active
+       RETURNING id,name,price_cents,discount_percent,discount_ends_at,available`,
+      [itemId, restaurantId, priceCents],
+    );
+    return menuDto(updated, now, true);
+  });
+}
+
 export async function setMenuPromotion(
   restaurantId: string,
   itemId: string,

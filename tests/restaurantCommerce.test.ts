@@ -252,6 +252,57 @@ test("temporary availability is scoped, removes deals, rejects stale checkout an
   assert.equal((await place(201)).total, 25000);
 });
 
+test("restaurant price edits are tenant-scoped and preserve historical orders and promotions", async () => {
+  const restaurant = await actor("restaurant"), other = await actor("restaurant"), customer = await actor("customer");
+  await request("PUT", "/api/restaurants/" + restaurant.id + "/location", restaurant.token,
+    { latitude: 12.9, longitude: 77.6 }, 204);
+  const item = await request("POST", "/api/portal/menu", restaurant.token, { name: "Editable bowl", price_cents: 10000 }, 201);
+  const path = "/api/portal/menu/" + item.id;
+  const price = path + "/price", promotion = path + "/promotion";
+  const body = { restaurant_id: restaurant.id, delivery_location: { latitude: 12.91, longitude: 77.61 },
+    items: [{ menu_item_id: item.id, quantity: 2 }] };
+  const place = (key = randomUUID()) => request("POST", "/api/orders", customer.token, body, 201, { "idempotency-key": key });
+
+  await request("PUT", price, other.token, { price_cents: 9000 }, 404);
+  await request("PUT", price, customer.token, { price_cents: 9000 }, 403);
+  const evalToken = app.jwt.sign({ sub: restaurant.id, role: "restaurant" }, { expiresIn: "5m" });
+  await request("PUT", price, evalToken, { price_cents: 9000 }, 401);
+  for (const value of [0, -1, 1.5, 1000001, "not a price"])
+    await request("PUT", price, restaurant.token, { price_cents: value }, 400);
+  await request("PUT", price, restaurant.token, {}, 400);
+
+  const published = await request("PUT", promotion, restaurant.token, { discount_percent: 20, duration_hours: 24 });
+  const key = randomUUID();
+  const original = await place(key);
+  assert.equal(original.total, 16000);
+  const updated = await request("PUT", price, restaurant.token, { price_cents: 12500 });
+  assert.equal(updated.base_price_cents, 12500);
+  assert.equal(updated.price_cents, 10000);
+  assert.equal(updated.promotion.discount_percent, 20);
+  assert.equal(updated.promotion.ends_at, published.promotion.ends_at);
+  assert.equal((await request("PUT", price, restaurant.token, { price_cents: 1 }, 409)).error.code, "PROMOTION_TOO_SMALL");
+
+  const menu = await request("GET", "/api/restaurants/" + restaurant.id + "/menu", customer.token);
+  assert.equal(menu.items.find((row: { id: string }) => row.id === item.id).price_cents, 10000);
+  const deals = await request("GET", "/api/portal/deals?limit=50", customer.token);
+  assert.equal(deals.deals.find((row: { id: string }) => row.id === item.id).price_cents, 10000);
+  assert.deepEqual(await place(key), original);
+  assert.equal((await place()).total, 20000);
+
+  // A price edit before payment must not change the provider amount or receipt.
+  await request("POST", "/api/portal/orders/" + original.id + "/mock-payment", customer.token, {});
+  const receipt = await request("GET", "/api/portal/orders/" + original.id + "/receipt", customer.token);
+  assert.equal(receipt.total, 16000);
+  assert.deepEqual(receipt.items, [{ name: "Editable bowl", quantity: 2, unit_price_cents: 8000, base_unit_price_cents: 10000 }]);
+
+  await request("PUT", path + "/availability", restaurant.token, { available: false });
+  const paused = await request("PUT", price, restaurant.token, { price_cents: 15000 });
+  assert.equal(paused.available, false);
+  assert.equal(paused.promotion.ends_at, published.promotion.ends_at);
+  await request("PUT", path + "/availability", restaurant.token, { available: true });
+  assert.equal((await place()).total, 24000);
+});
+
 test("menu photos are owner-scoped, re-encoded, replaceable and public only through the current revision", async () => {
   const a = await actor("restaurant"), b = await actor("restaurant"), customer = await actor("customer");
   const item = await request("POST", "/api/portal/menu", a.token, {name:"Photo bowl",price_cents:500},201);
