@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import sharp from "sharp";
+import { demoZones, roadPath } from "../public/demo-roads.js";
 
 if (process.env.CONFIRM_DEMO_UI_TEST !== "true") {
   throw new Error("Set CONFIRM_DEMO_UI_TEST=true for a disposable loopback stack.");
@@ -25,6 +26,25 @@ try {
   const context = await browser.newContext({ ignoreHTTPSErrors: base.protocol === "https:", viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
   const failures = [];
+  let activeZone, roadPings = 0, routingRequests = 0;
+  const zonesSeen = new Set();
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.hostname === "routing.openstreetmap.de" || url.hostname === "router.project-osrm.org") routingRequests++;
+    if (request.method() !== "POST") return;
+    if (url.pathname === "/api/eval/actors") {
+      const { near } = request.postDataJSON();
+      activeZone = demoZones.find(zone => zone.origin.latitude === near.lat && zone.origin.longitude === near.lng);
+      if (!activeZone) failures.push("Demo pickup is not on a recorded road fixture");
+      else zonesSeen.add(activeZone.name);
+    } else if (/^\/api\/riders\/[^/]+\/location$/.test(url.pathname)) {
+      try {
+        const { lat, lng } = request.postDataJSON();
+        roadPath(activeZone, { latitude: lat, longitude: lng }, activeZone.origin);
+        roadPings++;
+      } catch (error) { failures.push("Synthetic ping is not on a recorded road: " + error.message); }
+    }
+  });
   page.on("pageerror", error => failures.push(error.message));
   // Never consume community tile capacity from CI. A valid image exercises
   // the successful street layer; the next session exercises outage fallback.
@@ -77,8 +97,10 @@ try {
   await page.getByText("Street map · confirmed coordinates", { exact: true }).waitFor({ timeout: 15000 });
   assert.ok(tileRequests > 0 && tileRequests < 48);
   assert.ok(riderSpriteLoaded, "Same-origin 3D rider image was served");
+  assert.match(await page.locator("#road-replay").innerText(), /recorded road geometry/);
+  assert.ok(await page.getByRole("link", { name: "Road data © OpenStreetMap contributors", exact: true }).isVisible());
   assert.ok(await page.getByRole("button", { name: "Hide street map" }).isVisible());
-  assert.ok(await page.getByText("© OpenStreetMap contributors").isVisible());
+  assert.ok(await page.getByRole("link", { name: "© OpenStreetMap contributors", exact: true }).isVisible());
   // Tiles are optional for tracking, so hiding them must keep the demo active.
   await page.getByRole("button", { name: "Hide street map" }).click();
   assert.ok(await page.getByText("Geographic preview · street map off", { exact: true }).isVisible());
@@ -112,8 +134,11 @@ try {
   assert.equal(await page.locator("#metric-capacity").innerText(), "0 / 6");
   assert.match(await page.locator("#rider-identity").innerText(), /3 simulated riders/);
   await noOverflow();
+  assert.ok(roadPings > 15, "Demo sent multiple road-following pings");
+  assert.equal(zonesSeen.size, 2, "Consecutive sessions use distinct road fixtures");
+  assert.equal(routingRequests, 0, "Road replay is offline; no external routing requests");
   assert.deepEqual(failures, []);
-  console.log(JSON.stringify({ result: "passed", orders: 2, delivered: 2, mobile_width: 390, browser_errors: failures.length }));
+  console.log(JSON.stringify({ result: "passed", orders: 2, delivered: 2, mobile_width: 390, road_pings: roadPings, zones: zonesSeen.size, browser_errors: failures.length }));
 } finally {
   await browser.close();
 }
