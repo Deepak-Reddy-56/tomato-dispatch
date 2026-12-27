@@ -66,13 +66,13 @@
         <div class="panel-head"><div><h2>Live route</h2><p>Actual confirmed coordinates · simulated movements</p></div><span id="batch-badge" class="pill neutral" role="status">Checking policy</span></div>
         <div class="map-wrap">
           <canvas id="map" role="img" aria-label="Live map of simulated riders and actual backend pickup and delivery coordinates."></canvas>
-          <div id="map-placeholder" class="map-empty"><span class="map-symbol" aria-hidden="true">↝</span><strong>No active route</strong><span>Create orders to initialize a simulated rider.</span></div>
+          <div id="map-placeholder" class="map-empty"><span class="map-symbol" aria-hidden="true">↝</span><strong>No active route</strong><span>Create orders to initialize riders on the street map.</span></div>
           <div class="map-status"><span class="indicator" aria-hidden="true"></span><span id="stream-status">Awaiting session</span></div>
           <div class="map-key" aria-label="Route legend"><span><i class="green"></i> Rider</span><span><i class="red"></i> Pickup</span><span><i class="blue"></i> Dropoff</span></div>
         </div>
         <div class="map-controls">
-          <button id="street-map" class="button secondary" aria-pressed="false" disabled>Show street map</button>
-          <small id="map-mode">Geographic preview · street map off</small>
+          <button id="street-map" class="button secondary" aria-pressed="true" disabled>Hide street map</button>
+          <small id="map-mode">Street map loads when the demo starts</small>
           <a id="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" hidden>© OpenStreetMap contributors</a>
         </div>
         <div class="route-summary">

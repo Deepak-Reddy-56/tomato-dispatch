@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import sharp from "sharp";
 
 if (process.env.CONFIRM_DEMO_UI_TEST !== "true") {
   throw new Error("Set CONFIRM_DEMO_UI_TEST=true for a disposable loopback stack.");
@@ -25,6 +26,20 @@ try {
   const page = await context.newPage();
   const failures = [];
   page.on("pageerror", error => failures.push(error.message));
+  // Never consume community tile capacity from CI. A valid image exercises
+  // the successful street layer; the next session exercises outage fallback.
+  const fixtureTile = await sharp({ create: { width: 256, height: 256, channels: 3, background: "#e2eadf" } }).png().toBuffer();
+  let tileRequests = 0, rejectTiles = false, riderSpriteLoaded = false;
+  await page.route("https://tile.openstreetmap.org/**", async route => {
+    tileRequests++;
+    assert.match(route.request().url(), /\/\d+\/\d+\/\d+\.png$/);
+    if (rejectTiles) await route.abort();
+    else await route.fulfill({ status: 200, contentType: "image/png", body: fixtureTile });
+  });
+  page.on("response", response => {
+    if (response.url().endsWith("/demo/rider-marker.webp") && response.status() === 200 &&
+        response.headers()["content-type"]?.includes("image/webp")) riderSpriteLoaded = true;
+  });
   const noOverflow = async () => {
     const width = await page.evaluate(() => ({
       viewport: document.documentElement.clientWidth,
@@ -45,6 +60,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await noOverflow();
   await shot("mobile-initial.png");
+  assert.equal(tileRequests, 0, "Do not request map tiles before a session starts");
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   // Exercise manual controls to inspect a genuinely assigned route before
@@ -58,19 +74,14 @@ try {
   await page.waitForFunction(() => document.getElementById("metric-capacity").textContent === "2 / 2", null, { timeout: 20000 });
   assert.equal(await page.locator("#stops li").count(), 4);
   assert.match(await page.locator("#route-distance").innerText(), /km$/);
-  // The test does not consume the community tile server. Intercept tiles,
-  // check bounded requests, attribution and graceful offline fallback.
-  let tileRequests = 0;
-  await page.route("https://tile.openstreetmap.org/**", async route => {
-    tileRequests++;
-    assert.match(route.request().url(), /\/\d+\/\d+\/\d+\.png$/);
-    await route.abort();
-  });
-  await page.getByRole("button", { name: "Show street map" }).click();
-  await page.getByText("Street tiles partly unavailable", { exact: false }).waitFor();
+  await page.getByText("Street map · confirmed coordinates", { exact: true }).waitFor({ timeout: 15000 });
   assert.ok(tileRequests > 0 && tileRequests < 48);
+  assert.ok(riderSpriteLoaded, "Same-origin 3D rider image was served");
+  assert.ok(await page.getByRole("button", { name: "Hide street map" }).isVisible());
   assert.ok(await page.getByText("© OpenStreetMap contributors").isVisible());
+  // Tiles are optional for tracking, so hiding them must keep the demo active.
   await page.getByRole("button", { name: "Hide street map" }).click();
+  assert.ok(await page.getByText("Geographic preview · street map off", { exact: true }).isVisible());
   await shot("desktop-assigned.png");
   await page.setViewportSize({ width: 390, height: 844 });
   await noOverflow();
@@ -91,7 +102,10 @@ try {
   await noOverflow();
   await shot("desktop-complete.png");
   await page.locator("#scenario").selectOption("fleet");
+  rejectTiles = true;
+  await page.getByRole("button", { name: "Show street map" }).click();
   await page.getByRole("button", { name: "Run demo" }).click();
+  await page.getByText("Street tiles partly unavailable", { exact: false }).waitFor({ timeout: 30000 });
   await page.waitForFunction(() => document.getElementById("metric-delivered").textContent === "6", null, { timeout: 150000 });
   await page.getByText("All deliveries confirmed by the order API.", { exact: false }).waitFor({ timeout: 20000 });
   assert.equal(await page.locator("#metric-delivered").innerText(), "6");

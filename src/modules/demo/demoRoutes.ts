@@ -12,6 +12,7 @@ export async function registerDemoRoutes(app: FastifyInstance) {
     { route: "/demo/app.js", file: "app.js", type: "text/javascript; charset=utf-8" },
     { route: "/demo/client.js", file: "client.js", type: "text/javascript; charset=utf-8" },
     { route: "/demo/route-map.js", file: "route-map.js", type: "text/javascript; charset=utf-8" },
+    { route: "/demo/rider-marker.webp", file: "rider-marker.webp", type: "image/webp" },
     { route: "/demo/icon.png", file: "icon.png", type: "image/png" },
     { route: "/demo/preview.png", file: "preview.png", type: "image/png" },
   ] as const;

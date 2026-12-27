@@ -1,8 +1,11 @@
 // Shared lightweight renderer for authenticated tracking and the synthetic
-// control room. Street tiles are opt-in; the coordinate overlay works offline.
+// control room. The synthetic demo defaults to streets; portal users opt in.
+// The coordinate overlay and same-origin rider sprite work without tiles.
 const TILE = 256;
 const MAX_LAT = 85.05112878;
 const canvases = new WeakMap();
+// Vite bundles the same WebP into the portal; the demo serves it explicitly.
+const RIDER_SPRITE = new URL('./rider-marker.webp', import.meta.url).href;
 
 export function project(point, zoom) {
   const size = TILE * 2 ** zoom;
@@ -19,7 +22,7 @@ function viewport(points, width, height) {
   // Tomato runs within one city; the fit uses ordinary Web Mercator bounds.
   const zoom = Math.max(1, Math.min(16, Math.floor(Math.log2(Math.min(
     Math.max(32, width - 100) / Math.max(x2 - x1, 0.0001),
-    Math.max(32, height - 100) / Math.max(y2 - y1, 0.0001),
+    Math.max(32, height - 140) / Math.max(y2 - y1, 0.0001),
   )))));
   const factor = 2 ** zoom;
   return { zoom, left: (x1 + x2) / 2 * factor - width / 2,
@@ -40,14 +43,20 @@ function animatedPosition(canvas, state, key, point) {
   const now = performance.now();
   const previous = state.markers.get(key);
   if (!previous || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    state.markers.set(key, { from: point, to: point, at: now });
+    const delta = previous ? point.longitude - previous.to.longitude : 0;
+    state.markers.set(key, { from: point, to: point, at: now,
+      facing: Math.abs(delta) > 0.000005 ? Math.sign(delta) : (previous?.facing ?? 1) });
     return point;
   }
   const t = Math.min(1, (now - previous.at) / 650);
   const current = { latitude: previous.from.latitude + (previous.to.latitude - previous.from.latitude) * t,
     longitude: previous.from.longitude + (previous.to.longitude - previous.from.longitude) * t };
   if (previous.to.latitude !== point.latitude || previous.to.longitude !== point.longitude) {
-    state.markers.set(key, { from: current, to: point, at: now });
+    // The original sprite faces right; mirror only for a meaningful
+    // confirmed east/west displacement, never spin the upright figurine.
+    const delta = point.longitude - previous.to.longitude;
+    state.markers.set(key, { from: current, to: point, at: now,
+      facing: Math.abs(delta) > 0.000005 ? Math.sign(delta) : previous.facing });
     schedule(canvas, state);
   } else if (t < 1) schedule(canvas, state);
   return current;
@@ -92,14 +101,21 @@ function drawTiles(ctx, width, height, view, state, canvas) {
     if (!visible.has(key)) state.tiles.delete(key);
   }
   return failed ? "Street tiles partly unavailable; live coordinates remain visible."
-    : loaded === total && total ? "Street map · actual GPS coordinates"
+    : loaded === total && total ? "Street map · confirmed coordinates"
     : "Loading street map…";
 }
 
 export function drawRoute(canvas, options) {
-  const { origin, rider, riders = [], orders = [], stops = [], delivered = new Set(), streetMap = false, onMapStatus } = options;
+  const { origin, rider, riders = [], orders = [], stops = [], delivered = new Set(), streetMap = false, onMapStatus, sessionKey } = options;
   let state = canvases.get(canvas);
   if (!state) { state = { tiles: new Map(), markers: new Map(), last: null, frame: 0 }; canvases.set(canvas, state); }
+  if (state.sessionKey !== sessionKey) {
+    // Never animate a new simulation's rider from a previous session's GPS.
+    // Failed tile requests also do not carry over to a newly created session.
+    state.tiles.clear();
+    state.markers.clear();
+    state.sessionKey = sessionKey;
+  }
   state.last = options;
   const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
   if (width < 2 || height < 2) return;
@@ -119,7 +135,10 @@ export function drawRoute(canvas, options) {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
   }
   const points = [origin, rider, ...riders.map(r => r.point), ...orders.map(o => o.dropoff), ...stops].filter(Boolean);
-  if (!points.length) return;
+  if (!points.length) {
+    onMapStatus?.(streetMap ? "Street map loads when the demo starts" : "Geographic preview · street map off");
+    return;
+  }
   // Keep the view stable as riders move inside the city/route envelope.
   const view = viewport(points, width, height);
   if (streetMap) onMapStatus?.(drawTiles(ctx, width, height, view, state, canvas));
@@ -134,11 +153,11 @@ export function drawRoute(canvas, options) {
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 6; ctx.lineJoin = "round"; ctx.stroke();
     ctx.strokeStyle = "#28754f"; ctx.lineWidth = 3; ctx.setLineDash([7, 6]); ctx.stroke(); ctx.setLineDash([]);
   }
-  function label(x, y, text, below) {
+  function label(x, y, text, below, offset = below ? 26 : -24) {
     ctx.font = "650 11px system-ui"; ctx.textAlign = "center";
     const w = Math.min(width - 12, ctx.measureText(text).width + 14);
     const lx = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, x));
-    const ly = below ? y + 26 : y - 24;
+    const ly = Math.max(13, Math.min(height - 11, y + offset));
     ctx.fillStyle = "#fff"; ctx.fillRect(lx - w / 2, ly - 11, w, 18);
     ctx.fillStyle = "#283d2f"; ctx.fillText(text, lx, ly + 1);
   }
@@ -148,8 +167,34 @@ export function drawRoute(canvas, options) {
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();
     label(x, y, text, below);
   }
-  // Original compact scooter glyph, not a third-party brand or asset.
-  function scooter(point, text) {
+  // Small same-origin original 3D-style figurine. Fall back to the compact
+  // vector glyph if the asset is unavailable; GPS and ETA remain independent.
+  function scooter(point, text, facing) {
+    if (!state.sprite) {
+      const sprite = new Image();
+      state.sprite = { image: sprite, status: "loading" };
+      sprite.onload = () => { state.sprite.status = "loaded"; schedule(canvas, state); };
+      sprite.onerror = () => { state.sprite.status = "failed"; schedule(canvas, state); };
+      sprite.src = RIDER_SPRITE;
+    }
+    const [x, y] = xy(point);
+    if (state.sprite.status === "loaded") {
+      const size = width < 420 ? 58 : 70;
+      // Ground contact is the geographic coordinate; the figurine is raised
+      // above it, keeping its helmet, wheels and delivery box visible.
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = "#213c3030";
+      ctx.beginPath(); ctx.ellipse(0, 0, 14, 5, 0, 0, 2 * Math.PI); ctx.fill();
+      ctx.scale(facing === -1 ? -1 : 1, 1);
+      ctx.drawImage(state.sprite.image, -size / 2, -size + 7, size, size);
+      ctx.restore();
+      label(x, y, text, false, -size + 1);
+      return;
+    }
+    fallbackScooter(point, text);
+  }
+  function fallbackScooter(point, text) {
     const [x, y] = xy(point);
     ctx.save(); ctx.translate(x, y);
     ctx.fillStyle = "#21674722"; ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.fill();
@@ -170,5 +215,8 @@ export function drawRoute(canvas, options) {
   const visibleRiders = rider ? [{ point: rider, label: "Rider" }] : riders;
   const keys = new Set(visibleRiders.map(marker => marker.label));
   for (const key of state.markers.keys()) if (!keys.has(key)) state.markers.delete(key);
-  visibleRiders.forEach(({ point, label: name }) => scooter(animatedPosition(canvas, state, name, point), name));
+  visibleRiders.forEach(({ point, label: name }) => {
+    const position = animatedPosition(canvas, state, name, point);
+    scooter(position, name, state.markers.get(name)?.facing);
+  });
 }

@@ -10,7 +10,7 @@ const center = { latitude: 12.93, longitude: 77.65 };
 let session = null, phase = 0, running = false, creating = false, asking = false;
 let heartbeat, offerPoll, healthPoll, heartbeatBusy = false, offersBusy = false, healthBusy = false;
 let controllers = [], plans = new Map(), pendingOffers = [], riderPoints = new Map(), lastPing = null;
-let streetMap = false;
+let streetMap = true; // Synthetic demo only; signed-in users choose whether to load tiles.
 const snapshots = new Map(), streams = new Map(), acceptedTimes = new Map();
 let events = [], requestTimes = [], requestCount = 0, requestErrors = 0;
 
@@ -191,12 +191,16 @@ function renderRoute() {
   $("stream-status").textContent = streamLabel;
   $("stream-status").parentElement.classList.toggle("live", connections.includes("live") || phase === 4);
   $("map-placeholder").hidden = Boolean(session);
+  $("street-map").disabled = !session;
+  $("street-map").textContent = streetMap ? "Hide street map" : "Show street map";
+  $("street-map").setAttribute("aria-pressed", String(streetMap));
+  $("map-attribution").hidden = !streetMap || !session;
   drawRoute($("map"), {
     origin: session?.origin, rider: riders.length === 1 ? location : null,
     riders: riders.length > 1 ? markers : [], orders: session?.orders,
     stops: riders.length === 1 ? plans.get(riders[0].id)?.route?.stops : [],
     delivered: new Set((session?.orders ?? []).filter(o => snapshots.get(o.id)?.status === "DELIVERED").map(o => o.id)),
-    streetMap, onMapStatus: message => { $("map-mode").textContent = message; },
+    streetMap, sessionKey: riders[0]?.id, onMapStatus: message => { $("map-mode").textContent = message; },
   });
 }
 function render() {
@@ -501,8 +505,5 @@ controlState(); render(); void refreshHealth(); healthPoll = setInterval(refresh
 
 $("street-map").addEventListener("click", () => {
   streetMap = !streetMap;
-  $("street-map").textContent = streetMap ? "Hide street map" : "Show street map";
-  $("street-map").setAttribute("aria-pressed", String(streetMap));
-  $("map-attribution").hidden = !streetMap;
   renderRoute();
 });
